@@ -520,7 +520,8 @@ async function loadRouteData(routeId) {
   if (state.routeCache.has(routeId)) {
     return state.routeCache.get(routeId);
   }
-  const res = await fetch(`data/routes/${encodeURIComponent(routeId)}.json`);
+  const ver = state.index?.generatedAt ? `?v=${encodeURIComponent(state.index.generatedAt)}` : '';
+  const res = await fetch(`data/routes/${encodeURIComponent(routeId)}.json${ver}`);
   if (!res.ok) throw new Error(`Kunne ikke hente køreplan (${res.status})`);
   const data = await res.json();
   state.routeCache.set(routeId, data);
@@ -1177,7 +1178,7 @@ async function init() {
   bindEvents();
 
   try {
-    const res = await fetch('data/index.json');
+    const res = await fetch('data/index.json', { cache: 'no-cache' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.index = await res.json();
 

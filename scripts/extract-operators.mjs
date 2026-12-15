@@ -1087,6 +1087,7 @@ async function main() {
   }
 
   if (!DRY_RUN) {
+    indexData.generatedAt = new Date().toISOString();
     fs.writeFileSync(indexPath, JSON.stringify(indexData), 'utf8');
   }
   fs.writeFileSync(path.join(CACHE_DIR, 'operator-report.json'), JSON.stringify(report, null, 2), 'utf8');

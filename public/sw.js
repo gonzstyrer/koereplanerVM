@@ -1,5 +1,5 @@
-const CACHE_NAME = 'nt-koereplaner-v5';
-const CORE_ASSETS = ['./', './index.html', './styles.css?v=12', './app.js?v=8', './manifest.webmanifest', './icon.svg'];
+const CACHE_NAME = 'nt-koereplaner-v6';
+const CORE_ASSETS = ['./', './index.html', './styles.css?v=12', './app.js?v=9', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -21,13 +21,35 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first for JSON data so timetables stay fresh, fallback to cache offline
+  // Versioned route JSONs (?v=generatedAt): cache-first for speed, with offline ignoreSearch fallback
+  if (url.pathname.includes('/data/routes/') && url.pathname.endsWith('.json') && url.searchParams.has('v')) {
+    event.respondWith(
+      caches.match(event.request).then(
+        (cached) =>
+          cached ||
+          fetch(event.request)
+            .then((res) => {
+              if (res.ok) {
+                const clone = res.clone();
+                caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+              }
+              return res;
+            })
+            .catch(() => caches.match(event.request, { ignoreSearch: true }))
+      )
+    );
+    return;
+  }
+
+  // Network-first (with HTTP revalidation) for index.json and HTML so new deploys take effect immediately
   if (url.pathname.endsWith('.json') || url.pathname.endsWith('.html') || url.pathname.endsWith('/')) {
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-cache' })
         .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
           return res;
         })
         .catch(() => caches.match(event.request))
@@ -41,8 +63,10 @@ self.addEventListener('fetch', (event) => {
       (cached) =>
         cached ||
         fetch(event.request).then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
           return res;
         })
     )
