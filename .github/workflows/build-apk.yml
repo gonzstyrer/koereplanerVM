@@ -24,8 +24,10 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Opdater GTFS-data før APK-byg
-        run: npm run update:gtfs
+      - name: Opdater GTFS-data og vognmænd før APK-byg
+        run: |
+          npm ci
+          npm run update:gtfs
 
       - name: Opsæt Capacitor Android-projekt
         run: |

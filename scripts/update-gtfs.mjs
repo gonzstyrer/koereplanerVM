@@ -34,6 +34,9 @@ async function main() {
 
   console.log('Bygger NT køreplan-data...');
   execFileSync(process.execPath, [path.resolve('scripts/build-gtfs.mjs')], { stdio: 'inherit' });
+
+  console.log('Udtrækker vognmænd fra NT PDF-køreplaner...');
+  execFileSync(process.execPath, [path.resolve('scripts/extract-operators.mjs')], { stdio: 'inherit' });
 }
 
 main().catch((err) => {

@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#0f172a" />
     <title>NT Køreplaner – Nordjyllands Trafikselskab</title>
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="styles.css?v=11" />
+    <link rel="stylesheet" href="styles.css?v=12" />
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
   </head>
   <body>
@@ -35,7 +35,7 @@
           <input
             id="searchInput"
             type="search"
-            placeholder="Søg linje, by, kommune eller stoppested (fx 2, 973X, Aars, Lufthavn)…"
+            placeholder="Søg linje, by, kommune, stoppested eller vognmand (fx 2, 973X, Aars, Keolis)…"
             autocomplete="off"
             aria-label="Søg i køreplaner"
           />
@@ -181,6 +181,7 @@
             </div>
           </div>
 
+          <div id="modalOperatorBar" class="modal-operator-bar" hidden></div>
           <div id="modalNotice" class="modal-notice" hidden></div>
           <div id="selectedStopBar" class="selected-stop-bar" hidden></div>
         </div>
@@ -196,6 +197,6 @@
       </div>
     </div>
 
-    <script type="module" src="app.js?v=7"></script>
+    <script type="module" src="app.js?v=8"></script>
   </body>
 </html>

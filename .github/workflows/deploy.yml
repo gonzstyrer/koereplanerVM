@@ -32,9 +32,11 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Opdater GTFS-køreplaner fra Rejseplanen Labs
+      - name: Opdater GTFS-køreplaner og vognmænd
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: npm run update:gtfs
+        run: |
+          npm ci
+          npm run update:gtfs
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

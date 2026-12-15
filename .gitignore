@@ -1,4 +1,5 @@
 data/GTFS.zip
 data/gtfs_raw/
+data/nt_cache/
 node_modules/
 .DS_Store

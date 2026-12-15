@@ -90,6 +90,7 @@ const els = {
   upcomingToggleWrap: document.getElementById('upcomingToggleWrap'),
   onlyUpcomingChk: document.getElementById('onlyUpcomingChk'),
   stopFilterInput: document.getElementById('stopFilterInput'),
+  modalOperatorBar: document.getElementById('modalOperatorBar'),
   modalNotice: document.getElementById('modalNotice'),
   selectedStopBar: document.getElementById('selectedStopBar'),
   modalBody: document.getElementById('modalBody'),
@@ -540,6 +541,8 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
   els.timetableModal.scrollTop = 0;
   els.modalBody.innerHTML = '<div class="loading-state">Henter køreplan…</div>';
   els.selectedStopBar.hidden = true;
+  els.modalOperatorBar.hidden = true;
+  els.modalOperatorBar.innerHTML = '';
   els.modalNotice.hidden = true;
   els.directionSwitch.innerHTML = '';
 
@@ -690,17 +693,90 @@ function syncDayControls() {
   }
 }
 
+function getOperatorIndexMap(route) {
+  const map = new Map();
+  if (!route || !Array.isArray(route.operators)) return map;
+  route.operators.forEach((op, idx) => {
+    map.set(op.code, { code: op.code, name: op.name, colorIdx: idx % 4 });
+  });
+  return map;
+}
+
+function renderOperatorBar(route, activeTrips = []) {
+  const ops = route && Array.isArray(route.operators) ? route.operators : [];
+  if (ops.length === 0) {
+    els.modalOperatorBar.hidden = true;
+    els.modalOperatorBar.innerHTML = '';
+    return;
+  }
+
+  const opMap = getOperatorIndexMap(route);
+  els.modalOperatorBar.hidden = false;
+  els.modalOperatorBar.innerHTML = '';
+
+  const content = document.createElement('div');
+  content.className = 'operator-bar-items';
+
+  const label = document.createElement('span');
+  label.className = 'operator-bar-label';
+
+  if (ops.length === 1) {
+    label.textContent = 'Vognmand:';
+    content.appendChild(label);
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'operator-single-name';
+    nameEl.textContent = ops[0].name;
+    content.appendChild(nameEl);
+  } else {
+    const activeCodes = new Set(activeTrips.map((tr) => tr.o).filter(Boolean));
+    const hasUnassignedActive = activeTrips.some((tr) => !tr.o);
+    const opsToShow =
+      activeCodes.size > 0 && !hasUnassignedActive
+        ? ops.filter((op) => activeCodes.has(op.code))
+        : ops;
+
+    label.textContent = opsToShow.length > 1 ? 'Busselskaber:' : 'Busselskab:';
+    content.appendChild(label);
+
+    for (const op of opsToShow) {
+      const info = opMap.get(op.code);
+      const chip = document.createElement('span');
+      chip.className = `operator-legend-chip op-c${info ? info.colorIdx : 0}`;
+      chip.innerHTML = `<strong>${escapeHtml(op.code)}</strong><span>: ${escapeHtml(op.name)}</span>`;
+      content.appendChild(chip);
+    }
+  }
+
+  els.modalOperatorBar.appendChild(content);
+
+  if (route.pdfUrl) {
+    const pdfLink = document.createElement('a');
+    pdfLink.className = 'operator-pdf-link';
+    pdfLink.href = route.pdfUrl;
+    pdfLink.target = '_blank';
+    pdfLink.rel = 'noopener noreferrer';
+    pdfLink.textContent = 'NT PDF ↗';
+    pdfLink.title = 'Åbn officiel PDF-køreplan hos NT';
+    els.modalOperatorBar.appendChild(pdfLink);
+  }
+}
+
 function renderSelectedStopSummary(dir, activeTrips, isToday, nowMins) {
   if (state.selectedStopIdx === null || !dir.stops[state.selectedStopIdx]) {
     els.selectedStopBar.hidden = true;
     return;
   }
 
+  const route = state.currentRoute;
+  const opMap = getOperatorIndexMap(route);
+  const showOpCode = opMap.size > 1 && activeTrips.some((tr) => tr.o);
+
   const stopIdx = state.selectedStopIdx;
   const stopName = dir.stops[stopIdx];
   const departures = activeTrips
-    .map((tr) => tr.t[stopIdx])
-    .filter(Boolean);
+    .map((tr) => ({ time: tr.t[stopIdx], op: tr.o || null }))
+    .filter((d) => Boolean(d.time));
 
   els.selectedStopBar.hidden = false;
   els.selectedStopBar.innerHTML = '';
@@ -730,8 +806,8 @@ function renderSelectedStopSummary(dir, activeTrips, isToday, nowMins) {
     timesWrap.appendChild(empty);
   } else {
     let foundNext = false;
-    for (const t of departures) {
-      const mins = timeToMinutes(t);
+    for (const dep of departures) {
+      const mins = timeToMinutes(dep.time);
       const chip = document.createElement('span');
       chip.className = 'time-chip';
       if (isToday) {
@@ -742,7 +818,15 @@ function renderSelectedStopSummary(dir, activeTrips, isToday, nowMins) {
           foundNext = true;
         }
       }
-      chip.textContent = displayTime(t);
+      chip.textContent = displayTime(dep.time);
+      if (showOpCode && dep.op) {
+        const info = opMap.get(dep.op);
+        const opTag = document.createElement('span');
+        opTag.className = `chip-op-code op-c${info ? info.colorIdx : 0}`;
+        opTag.textContent = dep.op;
+        if (info) chip.title = `${info.code} : ${info.name}`;
+        chip.appendChild(opTag);
+      }
       timesWrap.appendChild(chip);
     }
   }
@@ -784,6 +868,7 @@ function renderTimetable() {
     });
   }
 
+  renderOperatorBar(route, activeTrips);
   renderSelectedStopSummary(dir, activeTrips, isToday, nowMins);
 
   if (activeTrips.length === 0) {
@@ -881,6 +966,43 @@ function renderTimetable() {
   });
 
   thead.appendChild(headRow);
+
+  // Show "Busselskab" row per trip whenever route has multiple operators and per-trip codes are available
+  const opMap = getOperatorIndexMap(route);
+  const showPerTripOpRow = opMap.size > 1 && activeTrips.some((tr) => tr.o);
+  if (showPerTripOpRow) {
+    const opRow = document.createElement('tr');
+    opRow.className = 'operator-row';
+
+    const opHead = document.createElement('th');
+    opHead.className = 'stop-col-head operator-row-head';
+    opHead.textContent = 'Busselskab';
+    opRow.appendChild(opHead);
+
+    activeTrips.forEach((tr, tIdx) => {
+      const th = document.createElement('th');
+      th.className = 'operator-cell';
+      if (tIdx === nextTripIdx) th.classList.add('col-next-op');
+      if (tr.o) {
+        const info = opMap.get(tr.o);
+        const badge = document.createElement('span');
+        badge.className = `op-code op-c${info ? info.colorIdx : 0}`;
+        badge.textContent = tr.o;
+        th.title = info ? `${info.code} : ${info.name}` : tr.o;
+        th.appendChild(badge);
+      } else {
+        const dash = document.createElement('span');
+        dash.className = 'op-code op-unknown';
+        dash.textContent = '–';
+        th.title = 'Flere vognmænd på denne periode';
+        th.appendChild(dash);
+      }
+      opRow.appendChild(th);
+    });
+
+    thead.appendChild(opRow);
+  }
+
   table.appendChild(thead);
 
   const tbody = document.createElement('tbody');

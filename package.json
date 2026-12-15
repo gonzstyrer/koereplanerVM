@@ -6,7 +6,11 @@
   "description": "Hurtig knap-oversigt over alle køreplaner i NT-området (Nordjyllands Trafikselskab) baseret på GTFS",
   "scripts": {
     "build:data": "node scripts/build-gtfs.mjs",
+    "update:operators": "node scripts/extract-operators.mjs",
     "update:gtfs": "node scripts/update-gtfs.mjs",
     "serve": "node scripts/serve.mjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^6.5.438"
   }
 }
