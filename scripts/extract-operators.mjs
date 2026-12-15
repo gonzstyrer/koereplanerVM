@@ -260,6 +260,7 @@ async function readPdfPages(filePath) {
           y,
           w,
           cx: Math.round((x + w / 2) * 10) / 10,
+          font: it.fontName || '',
         };
       });
     pages.push({ pageNum: p, width: Math.round(vp.width), height: Math.round(vp.height), items });
@@ -512,6 +513,8 @@ async function parseTimetablePdf(filePath) {
       const colClusters = []; // { cx, sumCx, count, entries: [{ y, stop, mins, x }] }
       const COL_TOL = 11;
 
+      const italicFont = busselskabLine?.items?.find((it) => /^busselskab$/i.test(it.str))?.font || null;
+
       for (const { line, timeItems } of stopRows) {
         // Find left-side stop label (text items before first time/placeholder item)
         const firstDataX = Math.min(
@@ -519,14 +522,19 @@ async function parseTimetablePdf(filePath) {
             .filter((it) => parsePdfTimeToMinutes(it.str) !== null || /^\.{3,}$|^\|$/.test(it.str))
             .map((it) => it.x)
         );
-        const stopLabel = line.items
-          .filter((it) => it.x < firstDataX - 4 && !/^(?:af|an|\d{1,3})$/i.test(it.str))
+        const labelItems = line.items.filter((it) => it.x < firstDataX - 4 && !/^(?:af|an|\d{1,3})$/i.test(it.str));
+        const stopLabel = labelItems
           .map((it) => it.str)
           .join(' ')
           .trim();
 
-        // Skip connecting train/bus transfer rows like "Tog mod Struer af"
-        if (/^(?:tog|bus|færge)\s+(?:mod|fra)\b/i.test(stopLabel)) continue;
+        // Skip connecting train/bus transfer rows (grey italic rows like "52 mod Aars", "52 fra Aars", "67, Gedsted", "Tog mod Struer")
+        if (/^(?:(?:tog|bus|færge|rute|linje|\d{1,4}[A-Z]?)\s+(?:mod|fra)\b|\d{1,4}[A-Z]?,\s+|tog\b)/i.test(stopLabel)) {
+          continue;
+        }
+        if (italicFont && labelItems.length > 0 && labelItems.every((it) => it.font === italicFont)) {
+          continue;
+        }
 
         for (const ti of timeItems) {
           const mins = parsePdfTimeToMinutes(ti.str);
@@ -851,11 +859,11 @@ function scoreTripAgainstColumn(tripMins, tripStopWords, dirTextNorm, svc, col) 
     const colTimesInTripWindow = col.times.filter(
       (ct) => ct.mins + offset >= tripFirst - 1 && ct.mins + offset <= tripLast + 1
     );
-    const windowHitRatio =
-      colTimesInTripWindow.length > 0 ? totalHits / colTimesInTripWindow.length : 0;
+    const uniqueWindowMins = new Set(colTimesInTripWindow.map((ct) => ct.mins)).size;
+    const windowHitRatio = uniqueWindowMins > 0 ? Math.min(1, totalHits / uniqueWindowMins) : 0;
     const isSubLegMatch =
       exactHits >= 2 &&
-      colTimesInTripWindow.length >= 2 &&
+      uniqueWindowMins >= 2 &&
       windowHitRatio >= 0.7 &&
       matchedStopWordsHits >= 1;
 
@@ -1006,6 +1014,7 @@ async function main() {
               }
             }
           }
+          tripMins.sort((a, b) => a - b);
           const svc = routeData.services[tr.s];
 
           let bestCol = null;
