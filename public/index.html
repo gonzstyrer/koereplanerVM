@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#0f172a" />
     <title>NT Køreplaner – Nordjyllands Trafikselskab</title>
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="styles.css?v=12" />
+    <link rel="stylesheet" href="styles.css?v=14" />
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
   </head>
   <body>
@@ -27,19 +27,43 @@
 
     <main class="container main-content">
       <section class="toolbar" aria-label="Søgning og kategorier">
-        <div class="search-box">
-          <svg class="search-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <line x1="20" y1="20" x2="16.65" y2="16.65" />
-          </svg>
-          <input
-            id="searchInput"
-            type="search"
-            placeholder="Søg linje, by, kommune, stoppested eller vognmand (fx 2, 973X, Aars, Keolis)…"
-            autocomplete="off"
-            aria-label="Søg i køreplaner"
-          />
-          <button id="clearSearchBtn" class="clear-search" type="button" hidden aria-label="Ryd søgning">×</button>
+        <div class="search-row" id="searchRow">
+          <div class="search-box" id="searchBox">
+            <svg class="search-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <line x1="20" y1="20" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              id="searchInput"
+              type="search"
+              placeholder="Søg linje, by, kommune, stoppested eller vognmand (fx 2, 973X, Aars, Keolis)…"
+              autocomplete="off"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded="false"
+              aria-controls="searchSuggestions"
+              aria-label="Søg i køreplaner"
+            />
+            <button id="clearSearchBtn" class="clear-search" type="button" hidden aria-label="Ryd søgning">×</button>
+          </div>
+          <button
+            id="nearMeBtn"
+            class="near-me-btn"
+            type="button"
+            aria-pressed="false"
+            title="Find linjer tæt på din nuværende GPS-position"
+          >
+            <svg class="near-me-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <circle cx="12" cy="12" r="7.5" />
+              <line x1="12" y1="2" x2="12" y2="4.5" />
+              <line x1="12" y1="19.5" x2="12" y2="22" />
+              <line x1="2" y1="12" x2="4.5" y2="12" />
+              <line x1="19.5" y1="12" x2="22" y2="12" />
+            </svg>
+            <span id="nearMeBtnText">Nær mig</span>
+          </button>
+          <ul id="searchSuggestions" class="search-suggestions" role="listbox" aria-label="Søgeforslag" hidden></ul>
         </div>
 
         <nav class="category-tabs" aria-label="Vælg bustype">
@@ -73,6 +97,27 @@
             <span class="cat-count" id="count-natbus">–</span>
           </button>
         </nav>
+      </section>
+
+      <section id="nearbySection" class="route-section nearby-section" hidden aria-live="polite">
+        <div class="section-header">
+          <div class="section-title-group">
+            <span class="section-pill pill-nearby">📍 Nær mig</span>
+            <h2 id="nearbyTitle">Linjer i nærheden</h2>
+          </div>
+          <div class="nearby-header-right">
+            <span class="section-meta" id="nearbyMeta"></span>
+            <button id="nearbyRefreshBtn" class="nearby-action-btn" type="button" title="Opdater GPS-position">
+              ↻ Opdater
+            </button>
+            <button id="nearbyCloseBtn" class="nearby-action-btn nearby-close-btn" type="button" title="Luk Nær mig" aria-label="Luk Nær mig">
+              ×
+            </button>
+          </div>
+        </div>
+        <div id="nearbyRadiusChips" class="area-chips nearby-radius-chips" role="group" aria-label="Vælg søgeradius"></div>
+        <div id="nearbyStatus" class="nearby-status" hidden></div>
+        <div id="nearbyGrid" class="route-grid"></div>
       </section>
 
       <section id="favoritesSection" class="route-section favorites-section" hidden>
@@ -197,6 +242,6 @@
       </div>
     </div>
 
-    <script type="module" src="app.js?v=9"></script>
+    <script type="module" src="app.js?v=11"></script>
   </body>
 </html>

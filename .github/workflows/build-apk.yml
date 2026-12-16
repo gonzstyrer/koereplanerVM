@@ -41,6 +41,8 @@ jobs:
           }
           EOF
           npx cap add android
+          # Tilføj GPS-tilladelser til AndroidManifest.xml til "Nær mig"-funktionen
+          sed -i 's|<application|    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <application|' android/app/src/main/AndroidManifest.xml
           npx cap copy android
 
       - name: Byg Debug APK med Gradle

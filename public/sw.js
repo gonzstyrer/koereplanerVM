@@ -1,5 +1,5 @@
-const CACHE_NAME = 'nt-koereplaner-v6';
-const CORE_ASSETS = ['./', './index.html', './styles.css?v=12', './app.js?v=9', './manifest.webmanifest', './icon.svg'];
+const CACHE_NAME = 'nt-koereplaner-v8';
+const CORE_ASSETS = ['./', './index.html', './styles.css?v=14', './app.js?v=11', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

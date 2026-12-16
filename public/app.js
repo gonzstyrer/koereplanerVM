@@ -38,6 +38,8 @@ const CATEGORY_META = {
 
 const CATEGORY_ORDER = ['bybus', 'regional', 'lokal', 'xbus', 'natbus'];
 const FAV_STORAGE_KEY = 'nt_koereplaner_favs_v1';
+const MAX_SEARCH_SUGGESTIONS = 10;
+const NEARBY_RADII = [500, 1000, 2000, 5000, 10000];
 
 const state = {
   index: null,
@@ -46,6 +48,22 @@ const state = {
   searchQuery: '',
   favorites: new Set(),
   routeCache: new Map(),
+
+  // Search autocomplete state
+  suggestionIndex: [],
+  visibleSuggestions: [],
+  activeSuggestionIdx: -1,
+  suggestionsOpen: false,
+
+  // GPS "Nær mig" state
+  stopsGeo: null,
+  stopsGeoPromise: null,
+  nearbyOpen: false,
+  nearbyLoading: false,
+  nearbyError: '',
+  userCoords: null,
+  nearbyRadius: 1000,
+  nearbyAutoExpandedFrom: null,
 
   // Modal state
   currentRoute: null,
@@ -61,8 +79,20 @@ const state = {
 // DOM references
 const els = {
   feedValidity: document.getElementById('feedValidity'),
+  searchBox: document.getElementById('searchBox'),
   searchInput: document.getElementById('searchInput'),
   clearSearchBtn: document.getElementById('clearSearchBtn'),
+  searchSuggestions: document.getElementById('searchSuggestions'),
+  nearMeBtn: document.getElementById('nearMeBtn'),
+  nearMeBtnText: document.getElementById('nearMeBtnText'),
+  nearbySection: document.getElementById('nearbySection'),
+  nearbyTitle: document.getElementById('nearbyTitle'),
+  nearbyMeta: document.getElementById('nearbyMeta'),
+  nearbyRefreshBtn: document.getElementById('nearbyRefreshBtn'),
+  nearbyCloseBtn: document.getElementById('nearbyCloseBtn'),
+  nearbyRadiusChips: document.getElementById('nearbyRadiusChips'),
+  nearbyStatus: document.getElementById('nearbyStatus'),
+  nearbyGrid: document.getElementById('nearbyGrid'),
   catTabs: document.querySelectorAll('.cat-tab'),
   favoritesSection: document.getElementById('favoritesSection'),
   favoritesGrid: document.getElementById('favoritesGrid'),
@@ -279,6 +309,9 @@ function toggleFavorite(routeId) {
   }
   saveFavorites();
   renderOverview();
+  if (state.nearbyOpen && state.userCoords) {
+    renderNearbySection();
+  }
   if (state.currentRoute && state.currentRoute.id === routeId) {
     updateModalFavButton();
   }
@@ -315,7 +348,7 @@ function isNightTrip(trip) {
   return trip.m >= 24 * 60;
 }
 
-function createRouteButton(route, sectionCat = null) {
+function createRouteButton(route, sectionCat = null, nearbyInfo = null) {
   const isFav = state.favorites.has(route.id);
   const inNatbusAsXbus = sectionCat === 'natbus' && route.category === 'xbus';
   const btn = document.createElement('div');
@@ -371,14 +404,24 @@ function createRouteButton(route, sectionCat = null) {
   btn.appendChild(top);
   btn.appendChild(summary);
 
-  if (route.category === 'lokal' || route.category === 'regional' || route.category === 'natbus' || inNatbusAsXbus) {
+  if (nearbyInfo) {
+    const distLine = document.createElement('div');
+    distLine.className = 'route-distance-line';
+    distLine.title = `Nærmeste stoppested: ${nearbyInfo.stopName} (${formatDistanceDa(nearbyInfo.distance)})`;
+    distLine.innerHTML = `<span class="route-distance-stop">📍 ${escapeHtml(nearbyInfo.stopName)}</span><span class="route-distance-badge">${escapeHtml(formatDistanceDa(nearbyInfo.distance))}</span>`;
+    btn.appendChild(distLine);
+  } else if (route.category === 'lokal' || route.category === 'regional' || route.category === 'natbus' || inNatbusAsXbus) {
     const areaLine = document.createElement('div');
     areaLine.className = 'route-area-line';
     areaLine.textContent = inNatbusAsXbus ? 'Natkørsel (fre/lør nat)' : route.area;
     btn.appendChild(areaLine);
   }
 
-  const open = () => openRouteModal(route.id, true, { onlyNight: inNatbusAsXbus });
+  const open = () =>
+    openRouteModal(route.id, true, {
+      onlyNight: inNatbusAsXbus,
+      nearestStopName: nearbyInfo ? nearbyInfo.stopName : null,
+    });
   btn.addEventListener('click', open);
   btn.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -394,6 +437,464 @@ function matchesSearch(route, query) {
   if (!query) return true;
   const tokens = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   return tokens.every((tok) => route.search.includes(tok));
+}
+
+/* ---------- Search Suggestions (Autocomplete) ---------- */
+
+const DANISH_LOWER_WORDS = new Set(['i', 'og', 'ved', 'på', 'fra', 'til', 'af', 'for', 'via', 'over', 'under', 'mod']);
+const UPPER_ACRONYMS = new Set(['aau', 'euc', 'heg', 'fgu', 'nt', 'ikea', 'techcollege', 'ucn', 'sfo', 'vuc']);
+
+function formatDanishLabel(str) {
+  if (!str) return '';
+  return str
+    .split(/(\s+|-|\/)/)
+    .map((part, idx) => {
+      if (!part || /^[\s/-]+$/.test(part)) return part;
+      const lower = part.toLowerCase();
+      if (UPPER_ACRONYMS.has(lower)) return lower.toUpperCase();
+      if (idx > 0 && DANISH_LOWER_WORDS.has(lower)) return lower;
+      // Handle dotted abbreviations like "h.c.", "gl.", "nr.", "st.", "l.p."
+      if (lower.includes('.')) {
+        return lower
+          .split('.')
+          .map((seg) => (seg ? seg[0].toUpperCase() + seg.slice(1) : ''))
+          .join('.');
+      }
+      return lower[0].toUpperCase() + lower.slice(1);
+    })
+    .join('');
+}
+
+function buildSearchSuggestionIndex(routes) {
+  const canonicalLabels = new Map();
+  const placeMap = new Map();
+  const operatorMap = new Map();
+  const stopMap = new Map();
+
+  // Preserve proper casing from areas, operators, and route summaries
+  for (const r of routes) {
+    if (r.area) canonicalLabels.set(r.area.toLowerCase(), r.area);
+    if (Array.isArray(r.operators)) {
+      for (const op of r.operators) {
+        if (op) canonicalLabels.set(op.toLowerCase(), op);
+      }
+    }
+    if (r.summary) {
+      for (const seg of r.summary.split(/\s+[–-]\s+|\s+via\s+/i)) {
+        const clean = seg.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+        if (clean.length >= 3) {
+          canonicalLabels.set(clean.toLowerCase(), clean);
+        }
+        const m = seg.match(/\(([^)]+)\)/);
+        if (m && m[1].includes('/')) {
+          const town = m[1].split('/').pop().trim();
+          if (town.length >= 3) canonicalLabels.set(town.toLowerCase(), town);
+        }
+      }
+    }
+  }
+
+  const getPrettyLabel = (key) => canonicalLabels.get(key) || formatDanishLabel(key);
+
+  const registerItem = (map, rawKey, routeId) => {
+    const key = rawKey.trim().toLowerCase();
+    if (key.length < 3) return;
+    let entry = map.get(key);
+    if (!entry) {
+      entry = { key, routeIds: new Set() };
+      map.set(key, entry);
+    }
+    entry.routeIds.add(routeId);
+  };
+
+  const skipAreaAsPlace = new Set(['ekspresbus', 'nordjyske jernbaner', 'nordjylland']);
+  const badTownPattern = /^\d|område|komm|bus|vejarbejd|nordjylland|barfr|fr\.havn|aalbog|huttel|sørens|vej$|gade$|allé$|alle$|plads$|st\.?$|skole$|kirke$|torv$/;
+
+  for (const r of routes) {
+    // Official route areas
+    if (r.area && !skipAreaAsPlace.has(r.area.toLowerCase())) {
+      registerItem(placeMap, r.area, r.id);
+    }
+
+    // Operators
+    if (Array.isArray(r.operators)) {
+      for (const op of r.operators) {
+        if (op) registerItem(operatorMap, op, r.id);
+      }
+    }
+
+    // Summary endpoints as stops
+    if (r.summary) {
+      for (const seg of r.summary.split(/\s+[–-]\s+|\s+via\s+/i)) {
+        const clean = seg.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+        if (clean.length >= 3) {
+          registerItem(stopMap, clean, r.id);
+        }
+      }
+    }
+
+    // Inner pipe-delimited stops + town names from "(Street / Town)"
+    const parts = r.search.split(' | ');
+    for (let i = 1; i < parts.length - 1; i++) {
+      const part = parts[i].trim();
+      const parenMatch = part.match(/\(([^)]+)\)/);
+      if (parenMatch && parenMatch[1].includes('/')) {
+        const town = parenMatch[1].split('/').pop().trim();
+        if (town.length >= 3 && !badTownPattern.test(town)) {
+          registerItem(placeMap, town, r.id);
+        }
+      }
+      const cleanStop = part.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+      if (cleanStop.length >= 3 && !/^\d+$/.test(cleanStop)) {
+        registerItem(stopMap, cleanStop, r.id);
+      }
+    }
+  }
+
+  const items = [];
+  const usedKeys = new Set();
+
+  // 1. Places (cities / areas / municipalities)
+  for (const [key, entry] of placeMap.entries()) {
+    const label = getPrettyLabel(key);
+    const matchCount = routes.filter((r) => matchesSearch(r, key)).length;
+    if (matchCount === 0) continue;
+    // Keep official areas even with 1 route, and extracted towns with >= 2 routes or >= 2 stop mentions
+    if (entry.routeIds.size >= 1) {
+      usedKeys.add(key);
+      items.push({
+        type: 'place',
+        typeLabel: 'By / Område',
+        key,
+        label,
+        words: key.split(/[\s/-]+/).filter(Boolean),
+        count: matchCount,
+      });
+    }
+  }
+
+  // 2. Operators
+  for (const [key, entry] of operatorMap.entries()) {
+    if (usedKeys.has(key)) continue;
+    const label = getPrettyLabel(key);
+    const matchCount = routes.filter((r) => matchesSearch(r, key)).length || entry.routeIds.size;
+    usedKeys.add(key);
+    items.push({
+      type: 'operator',
+      typeLabel: 'Vognmand',
+      key,
+      label,
+      words: key.split(/[\s/-]+/).filter(Boolean),
+      count: matchCount,
+    });
+  }
+
+  // 3. Stops
+  for (const [key, entry] of stopMap.entries()) {
+    if (usedKeys.has(key)) continue;
+    const label = getPrettyLabel(key);
+    usedKeys.add(key);
+    items.push({
+      type: 'stop',
+      typeLabel: 'Stoppested',
+      key,
+      label,
+      words: key.split(/[\s/-]+/).filter(Boolean),
+      count: entry.routeIds.size,
+    });
+  }
+
+  state.suggestionIndex = items;
+}
+
+function scoreTextSuggestion(item, q, tokens) {
+  const key = item.key;
+  let score = 0;
+
+  if (tokens.length === 1) {
+    const tok = tokens[0];
+    if (key === tok) {
+      score = 1000;
+    } else if (key.startsWith(tok)) {
+      score = 720;
+    } else if (item.words.some((w) => w.startsWith(tok))) {
+      score = 520;
+    } else if (key.includes(tok)) {
+      score = 260;
+    } else {
+      return 0;
+    }
+  } else {
+    if (!tokens.every((tok) => key.includes(tok))) return 0;
+    score = key.startsWith(tokens[0]) ? 760 : 540;
+  }
+
+  if (item.type === 'place') score += 130;
+  else if (item.type === 'operator') score += 120;
+  else score += 35;
+
+  // Popular hubs/cities rank higher
+  score += Math.min(85, Math.log2(item.count + 1) * 19);
+  return score;
+}
+
+function scoreRouteSuggestion(route, q, tokens) {
+  const sn = route.shortName.toLowerCase();
+  const area = (route.area || '').toLowerCase();
+  const summary = (route.summary || '').toLowerCase();
+  const subtype = (route.subtype || '').toLowerCase();
+
+  if (tokens.length === 1) {
+    const tok = tokens[0];
+    if (sn === tok) return 1100 + (area === 'aalborg' ? 20 : 0) + (state.favorites.has(route.id) ? 30 : 0);
+    if (sn.startsWith(tok)) return 860 - Math.min(40, sn.length * 4) + (area === 'aalborg' ? 15 : 0);
+    if (sn.includes(tok)) return 520;
+    if (subtype.startsWith(tok)) return 460;
+    if (summary.includes(tok)) return 360 + (summary.startsWith(tok) ? 80 : 0);
+    if (area.startsWith(tok)) return 300;
+    return 0;
+  }
+
+  if (!matchesSearch(route, q)) return 0;
+  let score = 500;
+  if (sn === tokens[0]) score += 450;
+  else if (sn.startsWith(tokens[0])) score += 280;
+  if (tokens.some((t) => area.startsWith(t))) score += 140;
+  if (tokens.some((t) => summary.includes(t))) score += 100;
+  if (state.favorites.has(route.id)) score += 30;
+  return score;
+}
+
+function getSearchSuggestions(rawQuery) {
+  if (!state.index) return [];
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return [];
+
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return [];
+
+  const isRouteCodeQuery = tokens.length === 1 && /^\d/.test(tokens[0]);
+
+  // Score routes
+  const scoredRoutes = [];
+  for (const route of state.index.routes) {
+    const s = scoreRouteSuggestion(route, q, tokens);
+    if (s > 0) {
+      scoredRoutes.push({
+        type: 'route',
+        score: s,
+        route,
+        label: route.summary || route.area || `Linje ${route.shortName}`,
+      });
+    }
+  }
+  scoredRoutes.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const cmp = a.route.shortName.localeCompare(b.route.shortName, 'da', { numeric: true });
+    if (cmp !== 0) return cmp;
+    if (a.route.area === 'Aalborg' && b.route.area !== 'Aalborg') return -1;
+    if (b.route.area === 'Aalborg' && a.route.area !== 'Aalborg') return 1;
+    return a.route.area.localeCompare(b.route.area, 'da');
+  });
+
+  if (isRouteCodeQuery) {
+    return scoredRoutes.slice(0, MAX_SEARCH_SUGGESTIONS);
+  }
+
+  // Score text entities (places, operators, stops)
+  const scoredText = [];
+  for (const item of state.suggestionIndex) {
+    const s = scoreTextSuggestion(item, q, tokens);
+    if (s > 0) {
+      scoredText.push({ ...item, score: s });
+    }
+  }
+  scoredText.sort((a, b) => b.score - a.score || b.count - a.count || a.label.localeCompare(b.label, 'da'));
+
+  // Multi-token queries (e.g. "2 aal", "aalborg hobro"): show matching text + direct matching routes
+  if (tokens.length > 1) {
+    const textCap = Math.min(4, scoredText.length);
+    const topText = scoredText.slice(0, textCap);
+    const topRoutes = scoredRoutes.slice(0, MAX_SEARCH_SUGGESTIONS - topText.length);
+    return [...topText, ...topRoutes].slice(0, MAX_SEARCH_SUGGESTIONS);
+  }
+
+  // Single text token: prioritize places/operators/stops, plus up to 3 strongly matching direct routes
+  const strongRoutes = scoredRoutes.filter((r) => r.score >= 360);
+  const routeTarget = Math.min(3, strongRoutes.length);
+  const textTarget = Math.min(MAX_SEARCH_SUGGESTIONS - routeTarget, scoredText.length);
+  const pickedText = scoredText.slice(0, textTarget);
+  const remaining = MAX_SEARCH_SUGGESTIONS - pickedText.length;
+  const pickedRoutes = strongRoutes.slice(0, remaining);
+
+  const combined = [...pickedText, ...pickedRoutes];
+  if (combined.length < MAX_SEARCH_SUGGESTIONS) {
+    const extraText = scoredText.slice(textTarget, textTarget + (MAX_SEARCH_SUGGESTIONS - combined.length));
+    combined.push(...extraText);
+  }
+  return combined.slice(0, MAX_SEARCH_SUGGESTIONS);
+}
+
+function highlightMatch(text, query) {
+  const safe = String(text || '');
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length > 0)
+    .sort((a, b) => b.length - a.length);
+
+  if (tokens.length === 0) return escapeHtml(safe);
+
+  const escapedRegex = tokens
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  const re = new RegExp(`(${escapedRegex})`, 'gi');
+
+  let result = '';
+  let lastIdx = 0;
+  let match;
+  while ((match = re.exec(safe)) !== null) {
+    if (match.index > lastIdx) {
+      result += escapeHtml(safe.slice(lastIdx, match.index));
+    }
+    result += `<mark>${escapeHtml(match[0])}</mark>`;
+    lastIdx = match.index + match[0].length;
+    if (match[0].length === 0) break;
+  }
+  if (lastIdx < safe.length) {
+    result += escapeHtml(safe.slice(lastIdx));
+  }
+  return result;
+}
+
+function closeSearchSuggestions() {
+  state.suggestionsOpen = false;
+  state.activeSuggestionIdx = -1;
+  state.visibleSuggestions = [];
+  els.searchSuggestions.hidden = true;
+  els.searchSuggestions.innerHTML = '';
+  els.searchInput.setAttribute('aria-expanded', 'false');
+  els.searchInput.removeAttribute('aria-activedescendant');
+}
+
+function updateActiveSuggestionHighlight() {
+  const items = els.searchSuggestions.querySelectorAll('.suggestion-item');
+  items.forEach((el, idx) => {
+    const isActive = idx === state.activeSuggestionIdx;
+    el.classList.toggle('is-active', isActive);
+    el.setAttribute('aria-selected', String(isActive));
+    if (isActive) {
+      els.searchInput.setAttribute('aria-activedescendant', el.id);
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  });
+  if (state.activeSuggestionIdx < 0) {
+    els.searchInput.removeAttribute('aria-activedescendant');
+  }
+}
+
+function selectSearchSuggestion(item) {
+  if (!item) return;
+  closeSearchSuggestions();
+
+  if (item.type === 'route') {
+    openRouteModal(item.route.id, true);
+    return;
+  }
+
+  state.searchQuery = item.label;
+  els.searchInput.value = item.label;
+  els.clearSearchBtn.hidden = false;
+
+  // Ensure the selected suggestion actually shows results even if a narrow category tab was active
+  if (state.activeCategory !== 'all' && state.index) {
+    const hasMatchInActiveCat = state.index.routes.some(
+      (r) => routeMatchesCategory(r, state.activeCategory) && matchesSearch(r, state.searchQuery)
+    );
+    if (!hasMatchInActiveCat) {
+      state.activeCategory = 'all';
+      els.catTabs.forEach((t) => t.classList.toggle('active', t.dataset.category === 'all'));
+    }
+  }
+
+  renderOverview();
+}
+
+function renderSearchSuggestions() {
+  const q = state.searchQuery.trim();
+  if (!q) {
+    closeSearchSuggestions();
+    return;
+  }
+
+  const list = getSearchSuggestions(q);
+  if (list.length === 0) {
+    closeSearchSuggestions();
+    return;
+  }
+
+  state.visibleSuggestions = list;
+  state.activeSuggestionIdx = -1;
+  state.suggestionsOpen = true;
+  els.searchSuggestions.innerHTML = '';
+
+  list.forEach((item, idx) => {
+    const li = document.createElement('li');
+    li.id = `search-suggestion-${idx}`;
+    li.className = `suggestion-item suggestion-type-${item.type}`;
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', 'false');
+
+    if (item.type === 'route') {
+      const r = item.route;
+      const catLabel = CATEGORY_META[r.category]?.label || r.category;
+      const subMeta = r.area && r.area !== 'Ekspresbus' ? `${r.area} · ${r.subtype || catLabel}` : (r.subtype || catLabel);
+
+      li.innerHTML = `
+        <span class="suggestion-route-badge ${getBadgeClass(r)}">${highlightMatch(r.shortName, q)}</span>
+        <span class="suggestion-main">
+          <span class="suggestion-label">${highlightMatch(r.summary || `Linje ${r.shortName}`, q)}</span>
+          <span class="suggestion-sub">${escapeHtml(subMeta)}</span>
+        </span>
+        <span class="suggestion-action" aria-hidden="true">Åbn →</span>
+      `;
+    } else {
+      const iconMap = {
+        place: '📍',
+        operator: '🚌',
+        stop: '🚏',
+      };
+      const countText = `${item.count} ${item.count === 1 ? 'linje' : 'linjer'}`;
+      li.innerHTML = `
+        <span class="suggestion-icon" aria-hidden="true">${iconMap[item.type] || '🔎'}</span>
+        <span class="suggestion-main">
+          <span class="suggestion-label">${highlightMatch(item.label, q)}</span>
+          <span class="suggestion-sub">${escapeHtml(item.typeLabel)}</span>
+        </span>
+        <span class="suggestion-count">${escapeHtml(countText)}</span>
+      `;
+    }
+
+    li.addEventListener('mouseenter', () => {
+      state.activeSuggestionIdx = idx;
+      updateActiveSuggestionHighlight();
+    });
+
+    // Prevent blur before click on desktop while allowing touch scroll on mobile
+    li.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+    });
+
+    li.addEventListener('click', () => {
+      selectSearchSuggestion(item);
+    });
+
+    els.searchSuggestions.appendChild(li);
+  });
+
+  els.searchSuggestions.hidden = false;
+  els.searchInput.setAttribute('aria-expanded', 'true');
 }
 
 function renderOverview() {
@@ -514,6 +1015,284 @@ function renderOverview() {
   els.emptySearch.hidden = totalRendered > 0;
 }
 
+/* ---------- GPS "Nær mig" ---------- */
+
+function distanceMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function formatDistanceDa(meters) {
+  if (meters < 1000) {
+    const rounded = Math.max(10, Math.round(meters / 10) * 10);
+    return `${rounded} m`;
+  }
+  if (meters < 10000) {
+    return `${(meters / 1000).toFixed(1).replace('.', ',')} km`;
+  }
+  return `${Math.round(meters / 1000)} km`;
+}
+
+function formatRadiusLabel(meters) {
+  return meters < 1000 ? `${meters} m` : `${meters / 1000} km`;
+}
+
+async function loadStopsGeo() {
+  if (state.stopsGeo) return state.stopsGeo;
+  if (!state.stopsGeoPromise) {
+    const ver = state.index?.generatedAt ? `?v=${encodeURIComponent(state.index.generatedAt)}` : '';
+    state.stopsGeoPromise = fetch(`data/stops-geo.json${ver}`, { cache: 'no-cache' })
+      .then((res) => {
+        if (!res.ok) throw new Error(`Kunne ikke hente stoppesteds-koordinater (HTTP ${res.status})`);
+        return res.json();
+      })
+      .then((data) => {
+        state.stopsGeo = data;
+        return data;
+      })
+      .catch((err) => {
+        state.stopsGeoPromise = null;
+        throw err;
+      });
+  }
+  return state.stopsGeoPromise;
+}
+
+function computeNearbyRoutes(lat, lon, radiusMeters) {
+  if (!state.stopsGeo || !state.index) {
+    return { items: [], closestStopOverall: null };
+  }
+
+  const routeById = new Map(state.index.routes.map((r) => [r.id, r]));
+  const geoRoutes = state.stopsGeo.routes;
+  const bestPerRoute = new Map();
+  let closestStopOverall = null;
+
+  // Quick bounding-box pre-filter before trig (1 deg lat ~ 111.3 km; at 57°N 1 deg lon ~ 60.6 km)
+  const latPad = radiusMeters / 110000 + 0.005;
+  const lonPad = radiusMeters / 55000 + 0.01;
+
+  for (const stop of state.stopsGeo.stops) {
+    const [sLat, sLon, sName, rIdxs] = stop;
+    const dLatAbs = Math.abs(sLat - lat);
+    const dLonAbs = Math.abs(sLon - lon);
+
+    const dist = distanceMeters(lat, lon, sLat, sLon);
+    if (!closestStopOverall || dist < closestStopOverall.distance) {
+      closestStopOverall = { name: sName, distance: dist };
+    }
+
+    if (dLatAbs > latPad || dLonAbs > lonPad) continue;
+    if (dist > radiusMeters) continue;
+
+    for (const rIdx of rIdxs) {
+      const rid = geoRoutes[rIdx];
+      const route = routeById.get(rid);
+      if (!route) continue;
+      const prev = bestPerRoute.get(rid);
+      if (!prev || dist < prev.distance) {
+        bestPerRoute.set(rid, { route, stopName: sName, distance: dist });
+      }
+    }
+  }
+
+  const items = [...bestPerRoute.values()].sort((a, b) => {
+    const da = a.distance < 1000 ? Math.round(a.distance / 10) * 10 : Math.round(a.distance / 100) * 100;
+    const db = b.distance < 1000 ? Math.round(b.distance / 10) * 10 : Math.round(b.distance / 100) * 100;
+    if (da !== db) return da - db;
+    return a.route.shortName.localeCompare(b.route.shortName, 'da', { numeric: true });
+  });
+
+  return { items, closestStopOverall };
+}
+
+function syncNearMeButton() {
+  els.nearMeBtn.classList.toggle('active', state.nearbyOpen);
+  els.nearMeBtn.classList.toggle('is-loading', state.nearbyLoading);
+  els.nearMeBtn.setAttribute('aria-pressed', String(state.nearbyOpen));
+  els.nearMeBtn.disabled = state.nearbyLoading;
+  els.nearMeBtnText.textContent = state.nearbyLoading ? 'Finder…' : 'Nær mig';
+}
+
+function closeNearbySection() {
+  state.nearbyOpen = false;
+  state.nearbyLoading = false;
+  state.nearbyError = '';
+  state.nearbyAutoExpandedFrom = null;
+  els.nearbySection.hidden = true;
+  syncNearMeButton();
+}
+
+function renderNearbySection() {
+  if (!state.nearbyOpen) {
+    els.nearbySection.hidden = true;
+    syncNearMeButton();
+    return;
+  }
+
+  els.nearbySection.hidden = false;
+  syncNearMeButton();
+
+  // Render radius selector chips
+  els.nearbyRadiusChips.innerHTML = '';
+  if (state.userCoords && !state.nearbyLoading && !state.nearbyError) {
+    els.nearbyRadiusChips.hidden = false;
+    for (const rMeters of NEARBY_RADII) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `area-chip ${state.nearbyRadius === rMeters ? 'active' : ''}`;
+      chip.textContent = formatRadiusLabel(rMeters);
+      chip.addEventListener('click', () => {
+        state.nearbyRadius = rMeters;
+        state.nearbyAutoExpandedFrom = null;
+        renderNearbySection();
+      });
+      els.nearbyRadiusChips.appendChild(chip);
+    }
+  } else {
+    els.nearbyRadiusChips.hidden = true;
+  }
+
+  els.nearbyGrid.innerHTML = '';
+
+  if (state.nearbyLoading) {
+    els.nearbyMeta.textContent = 'Søger…';
+    els.nearbyStatus.className = 'nearby-status';
+    els.nearbyStatus.textContent = 'Finder din GPS-position og nærmeste stoppesteder…';
+    els.nearbyStatus.hidden = false;
+    return;
+  }
+
+  if (state.nearbyError) {
+    els.nearbyMeta.textContent = '';
+    els.nearbyStatus.className = 'nearby-status is-error';
+    els.nearbyStatus.textContent = state.nearbyError;
+    els.nearbyStatus.hidden = false;
+    return;
+  }
+
+  if (!state.userCoords || !state.stopsGeo) return;
+
+  const { items, closestStopOverall } = computeNearbyRoutes(
+    state.userCoords.lat,
+    state.userCoords.lon,
+    state.nearbyRadius
+  );
+
+  els.nearbyMeta.textContent = `${items.length} ${items.length === 1 ? 'linje' : 'linjer'} · inden for ${formatRadiusLabel(
+    state.nearbyRadius
+  )}`;
+
+  if (items.length === 0) {
+    els.nearbyStatus.className = 'nearby-status';
+    const closestText = closestStopOverall
+      ? ` Nærmeste NT-stoppested er ${closestStopOverall.name} (${formatDistanceDa(closestStopOverall.distance)} væk).`
+      : '';
+    els.nearbyStatus.textContent = `Ingen NT-linjer fundet inden for ${formatRadiusLabel(state.nearbyRadius)}.${closestText}`;
+    els.nearbyStatus.hidden = false;
+    return;
+  }
+
+  if (state.nearbyAutoExpandedFrom) {
+    els.nearbyStatus.className = 'nearby-status is-info';
+    els.nearbyStatus.textContent = `Ingen stop inden for ${formatRadiusLabel(
+      state.nearbyAutoExpandedFrom
+    )} – udvidet automatisk til ${formatRadiusLabel(state.nearbyRadius)}.`;
+    els.nearbyStatus.hidden = false;
+  } else if (closestStopOverall) {
+    els.nearbyStatus.className = 'nearby-status is-info';
+    els.nearbyStatus.textContent = `Nærmeste stoppested: ${closestStopOverall.name} (${formatDistanceDa(
+      closestStopOverall.distance
+    )}). Klik på en linje for at se næste afgang derfra.`;
+    els.nearbyStatus.hidden = false;
+  } else {
+    els.nearbyStatus.hidden = true;
+  }
+
+  for (const item of items) {
+    els.nearbyGrid.appendChild(
+      createRouteButton(item.route, null, {
+        stopName: item.stopName,
+        distance: item.distance,
+      })
+    );
+  }
+}
+
+async function requestUserLocation() {
+  state.nearbyOpen = true;
+  state.nearbyError = '';
+  state.nearbyAutoExpandedFrom = null;
+
+  if (!('geolocation' in navigator)) {
+    state.nearbyLoading = false;
+    state.nearbyError = 'Din browser understøtter desværre ikke GPS / placering.';
+    renderNearbySection();
+    return;
+  }
+
+  state.nearbyLoading = true;
+  renderNearbySection();
+
+  const geoPromise = new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true,
+      timeout: 12000,
+      maximumAge: 60000,
+    });
+  });
+
+  try {
+    const [pos] = await Promise.all([geoPromise, loadStopsGeo()]);
+    state.userCoords = {
+      lat: pos.coords.latitude,
+      lon: pos.coords.longitude,
+      accuracy: pos.coords.accuracy,
+    };
+    state.nearbyLoading = false;
+
+    // If current radius yields 0 stops, automatically expand to the smallest radius with stops
+    const initialRadius = state.nearbyRadius;
+    let { items } = computeNearbyRoutes(state.userCoords.lat, state.userCoords.lon, state.nearbyRadius);
+    if (items.length === 0) {
+      for (const candidate of NEARBY_RADII) {
+        if (candidate <= initialRadius) continue;
+        const next = computeNearbyRoutes(state.userCoords.lat, state.userCoords.lon, candidate);
+        if (next.items.length > 0) {
+          state.nearbyAutoExpandedFrom = initialRadius;
+          state.nearbyRadius = candidate;
+          break;
+        }
+      }
+    }
+
+    renderNearbySection();
+  } catch (err) {
+    state.nearbyLoading = false;
+    if (err && typeof err.code === 'number') {
+      if (err.code === 1) {
+        state.nearbyError =
+          'Adgang til GPS blev afvist. Tillad placering i din browser eller på telefonen og tryk "Opdater".';
+      } else if (err.code === 2) {
+        state.nearbyError = 'Kunne ikke bestemme din placering lige nu. Tjek at GPS er slået til og prøv igen.';
+      } else if (err.code === 3) {
+        state.nearbyError = 'GPS-forespørgslen fik timeout. Prøv igen om et øjeblik.';
+      } else {
+        state.nearbyError = 'Ukendt fejl ved hentning af GPS-position.';
+      }
+    } else {
+      state.nearbyError = err?.message || 'Kunne ikke indlæse stoppesteder i nærheden.';
+    }
+    renderNearbySection();
+  }
+}
+
 /* ---------- Modal & Timetable Rendering ---------- */
 
 async function loadRouteData(routeId) {
@@ -610,6 +1389,19 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
       els.modalNotice.hidden = false;
     } else {
       els.modalNotice.hidden = true;
+    }
+
+    // Pre-select nearest stop when opened from "Nær mig"
+    if (options.nearestStopName && Array.isArray(route.directions)) {
+      const targetStop = options.nearestStopName.toLowerCase();
+      for (let dIdx = 0; dIdx < route.directions.length; dIdx++) {
+        const sIdx = route.directions[dIdx].stops.findIndex((s) => s.toLowerCase() === targetStop);
+        if (sIdx !== -1) {
+          state.currentDirIdx = dIdx;
+          state.selectedStopIdx = sIdx;
+          break;
+        }
+      }
     }
 
     // Configure date input bounds
@@ -1082,12 +1874,63 @@ function bindEvents() {
     state.searchQuery = e.target.value;
     els.clearSearchBtn.hidden = !state.searchQuery;
     renderOverview();
+    renderSearchSuggestions();
+  });
+
+  els.searchInput.addEventListener('focus', () => {
+    if (state.searchQuery.trim()) {
+      renderSearchSuggestions();
+    }
+  });
+
+  els.searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      if (!state.suggestionsOpen && state.searchQuery.trim()) {
+        renderSearchSuggestions();
+      }
+      if (state.suggestionsOpen && state.visibleSuggestions.length > 0) {
+        e.preventDefault();
+        state.activeSuggestionIdx = (state.activeSuggestionIdx + 1) % state.visibleSuggestions.length;
+        updateActiveSuggestionHighlight();
+      }
+    } else if (e.key === 'ArrowUp') {
+      if (state.suggestionsOpen && state.visibleSuggestions.length > 0) {
+        e.preventDefault();
+        state.activeSuggestionIdx =
+          state.activeSuggestionIdx <= 0
+            ? state.visibleSuggestions.length - 1
+            : state.activeSuggestionIdx - 1;
+        updateActiveSuggestionHighlight();
+      }
+    } else if (e.key === 'Enter') {
+      if (state.suggestionsOpen && state.activeSuggestionIdx >= 0) {
+        e.preventDefault();
+        selectSearchSuggestion(state.visibleSuggestions[state.activeSuggestionIdx]);
+      } else if (state.suggestionsOpen) {
+        closeSearchSuggestions();
+      }
+    } else if (e.key === 'Escape' && state.suggestionsOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearchSuggestions();
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (
+      state.suggestionsOpen &&
+      !els.searchBox.contains(e.target) &&
+      !els.searchSuggestions.contains(e.target)
+    ) {
+      closeSearchSuggestions();
+    }
   });
 
   els.clearSearchBtn.addEventListener('click', () => {
     state.searchQuery = '';
     els.searchInput.value = '';
     els.clearSearchBtn.hidden = true;
+    closeSearchSuggestions();
     els.searchInput.focus();
     renderOverview();
   });
@@ -1098,8 +1941,26 @@ function bindEvents() {
     state.areaFilter = { bybus: 'all', regional: 'all', lokal: 'all', xbus: 'all', natbus: 'all' };
     els.searchInput.value = '';
     els.clearSearchBtn.hidden = true;
+    closeSearchSuggestions();
     els.catTabs.forEach((t) => t.classList.toggle('active', t.dataset.category === 'all'));
     renderOverview();
+  });
+
+  // GPS "Nær mig"
+  els.nearMeBtn.addEventListener('click', () => {
+    if (state.nearbyOpen && !state.nearbyError) {
+      closeNearbySection();
+    } else {
+      requestUserLocation();
+    }
+  });
+
+  els.nearbyRefreshBtn.addEventListener('click', () => {
+    requestUserLocation();
+  });
+
+  els.nearbyCloseBtn.addEventListener('click', () => {
+    closeNearbySection();
   });
 
   // Category tabs
@@ -1181,6 +2042,7 @@ async function init() {
     const res = await fetch('data/index.json', { cache: 'no-cache' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.index = await res.json();
+    buildSearchSuggestionIndex(state.index.routes);
 
     els.feedValidity.textContent = `GTFS gyldig ${formatShortDateDa(state.index.feedStart)} – ${formatShortDateDa(
       state.index.feedEnd

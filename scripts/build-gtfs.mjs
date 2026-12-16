@@ -499,16 +499,23 @@ async function main() {
   const sIdx = Object.fromEntries(sHead.map((h, i) => [h, i]));
 
   const stopNames = new Map();
+  const stopCoords = new Map();
   for (const row of sRows) {
     const sid = row[sIdx.stop_id];
     if (!usedStopIds.has(sid)) continue;
     stopNames.set(sid, row[sIdx.stop_name]);
+    const lat = Number(row[sIdx.stop_lat]);
+    const lon = Number(row[sIdx.stop_lon]);
+    if (Number.isFinite(lat) && Number.isFinite(lon) && lat !== 0 && lon !== 0) {
+      stopCoords.set(sid, [Math.round(lat * 1e5) / 1e5, Math.round(lon * 1e5) / 1e5]);
+    }
   }
 
   fs.rmSync(ROUTES_OUT_DIR, { recursive: true, force: true });
   fs.mkdirSync(ROUTES_OUT_DIR, { recursive: true });
 
   const indexRoutes = [];
+  const stopToRouteIds = new Map();
 
   for (const route of ntRoutes.values()) {
     // Filter out any trips with no stop_times
@@ -547,6 +554,12 @@ async function main() {
         const raw = stopNames.get(id) || id;
         const clean = shortenStopName(raw);
         allShortStopNames.add(clean);
+        let rSet = stopToRouteIds.get(id);
+        if (!rSet) {
+          rSet = new Set();
+          stopToRouteIds.set(id, rSet);
+        }
+        rSet.add(route.id);
         return { id, name: clean, fullName: raw };
       });
 
@@ -716,6 +729,37 @@ async function main() {
   };
 
   fs.writeFileSync(path.join(OUT_DIR, 'index.json'), JSON.stringify(indexPayload), 'utf8');
+
+  // Build compact stop coordinates index for GPS "Nær mig" lookup
+  const routeIdToIdx = new Map(indexRoutes.map((r, i) => [r.id, i]));
+  const geoMerged = new Map();
+  for (const [stopId, routeIds] of stopToRouteIds.entries()) {
+    const coords = stopCoords.get(stopId);
+    if (!coords) continue;
+    const cleanName = shortenStopName(stopNames.get(stopId) || stopId);
+    const key = `${coords[0]},${coords[1]}|${cleanName}`;
+    let entry = geoMerged.get(key);
+    if (!entry) {
+      entry = { lat: coords[0], lon: coords[1], name: cleanName, routeIdxs: new Set() };
+      geoMerged.set(key, entry);
+    }
+    for (const rid of routeIds) {
+      const rIdx = routeIdToIdx.get(rid);
+      if (rIdx !== undefined) entry.routeIdxs.add(rIdx);
+    }
+  }
+
+  const stopsGeo = [...geoMerged.values()]
+    .filter((s) => s.routeIdxs.size > 0)
+    .map((s) => [s.lat, s.lon, s.name, [...s.routeIdxs].sort((a, b) => a - b)]);
+
+  const stopsGeoPayload = {
+    generatedAt: indexPayload.generatedAt,
+    routes: indexRoutes.map((r) => r.id),
+    stops: stopsGeo,
+  };
+  fs.writeFileSync(path.join(OUT_DIR, 'stops-geo.json'), JSON.stringify(stopsGeoPayload), 'utf8');
+  console.log(`   Skrev stops-geo.json med ${stopsGeo.length} stoppesteder.`);
 
   const elapsed = ((Date.now() - startMs) / 1000).toFixed(1);
   console.log(`Færdig på ${elapsed}s!`);
