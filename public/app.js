@@ -65,6 +65,9 @@ const state = {
   nearbyRadius: 1000,
   nearbyAutoExpandedFrom: null,
 
+  // PWA "Føj til hjemmeskærm" state
+  deferredInstallPrompt: null,
+
   // Modal state
   currentRoute: null,
   currentDirIdx: 0,
@@ -79,6 +82,10 @@ const state = {
 // DOM references
 const els = {
   feedValidity: document.getElementById('feedValidity'),
+  installAppBtn: document.getElementById('installAppBtn'),
+  installBackdrop: document.getElementById('installBackdrop'),
+  installCloseBtn: document.getElementById('installCloseBtn'),
+  installModalBody: document.getElementById('installModalBody'),
   searchBox: document.getElementById('searchBox'),
   searchInput: document.getElementById('searchInput'),
   clearSearchBtn: document.getElementById('clearSearchBtn'),
@@ -1866,6 +1873,112 @@ function escapeHtml(str) {
     .replaceAll('"', '&quot;');
 }
 
+/* ---------- PWA "Føj til hjemmeskærm" ---------- */
+
+function isAppStandalone() {
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.navigator.standalone === true
+  );
+}
+
+function detectInstallPlatform() {
+  const ua = navigator.userAgent || '';
+  const isIOS =
+    /iphone|ipad|ipod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIOS) return 'ios';
+  if (/android/i.test(ua)) return 'android';
+  return 'desktop';
+}
+
+function syncInstallButton() {
+  if (!els.installAppBtn) return;
+  els.installAppBtn.hidden = isAppStandalone();
+}
+
+function closeInstallModal() {
+  if (!els.installBackdrop) return;
+  els.installBackdrop.hidden = true;
+  if (els.modalBackdrop.hidden) {
+    document.body.classList.remove('modal-open');
+  }
+}
+
+function openInstallModal() {
+  const platform = detectInstallPlatform();
+
+  let introHtml = '';
+  let stepsHtml = '';
+
+  if (platform === 'ios') {
+    introHtml = '<p class="install-intro">Sådan tilføjer du <strong>NT Køreplaner</strong> til hjemmeskærmen på iPhone eller iPad (i Safari):</p>';
+    stepsHtml = `
+      <ol class="install-steps">
+        <li><span class="step-num">1</span><span>Tryk på <strong>Del</strong>-knappen <span class="install-key">⎙</span> nederst på skærmen i Safari.</span></li>
+        <li><span class="step-num">2</span><span>Rul ned i menuen og vælg <strong>Føj til hjemmeskærm</strong>.</span></li>
+        <li><span class="step-num">3</span><span>Tryk på <strong>Tilføj</strong> øverst til højre.</span></li>
+      </ol>
+    `;
+  } else if (platform === 'android') {
+    introHtml = '<p class="install-intro">Sådan tilføjer du <strong>NT Køreplaner</strong> til startskærmen på Android:</p>';
+    stepsHtml = `
+      <ol class="install-steps">
+        <li><span class="step-num">1</span><span>Tryk på browserens menu-knap <span class="install-key">⋮</span> øverst til højre.</span></li>
+        <li><span class="step-num">2</span><span>Vælg <strong>Føj til startskærm</strong> eller <strong>Installer app</strong>.</span></li>
+        <li><span class="step-num">3</span><span>Bekræft med <strong>Tilføj</strong> / <strong>Installer</strong>.</span></li>
+      </ol>
+    `;
+  } else {
+    introHtml = '<p class="install-intro">Sådan installerer du <strong>NT Køreplaner</strong> som app:</p>';
+    stepsHtml = `
+      <ol class="install-steps">
+        <li><span class="step-num">1</span><span><strong>Chrome / Edge:</strong> Klik på installations-ikonet i adresselinjen eller åbn menuen <span class="install-key">⋮</span> → <strong>Installer NT Køreplaner</strong>.</span></li>
+        <li><span class="step-num">2</span><span><strong>På mobil (Android):</strong> Tryk på <span class="install-key">⋮</span> → <strong>Føj til startskærm</strong>.</span></li>
+        <li><span class="step-num">3</span><span><strong>På iPhone / iPad (Safari):</strong> Tryk på <strong>Del</strong> → <strong>Føj til hjemmeskærm</strong>.</span></li>
+      </ol>
+    `;
+  }
+
+  els.installModalBody.innerHTML = `
+    ${introHtml}
+    ${stepsHtml}
+    <div class="install-benefits">
+      <span>✓ Åbner i fuld skærm uden adresselinje</span>
+      <span>✓ Hurtig adgang direkte fra hjemmeskærmen</span>
+      <span>✓ Virker også offline med gemte køreplaner</span>
+    </div>
+    <div class="install-modal-actions">
+      <button id="installModalOkBtn" class="btn-primary" type="button">Forstået</button>
+    </div>
+  `;
+
+  const okBtn = document.getElementById('installModalOkBtn');
+  if (okBtn) okBtn.addEventListener('click', closeInstallModal);
+
+  els.installBackdrop.hidden = false;
+  document.body.classList.add('modal-open');
+}
+
+async function handleInstallClick() {
+  if (state.deferredInstallPrompt) {
+    const promptEvent = state.deferredInstallPrompt;
+    state.deferredInstallPrompt = null;
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        syncInstallButton();
+      }
+    } catch {
+      openInstallModal();
+    }
+    return;
+  }
+  openInstallModal();
+}
+
 /* ---------- Event Listeners & Init ---------- */
 
 function bindEvents() {
@@ -2023,11 +2136,43 @@ function bindEvents() {
     renderTimetable();
   });
 
+  // PWA "Føj til hjemmeskærm"
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    syncInstallButton();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    state.deferredInstallPrompt = null;
+    closeInstallModal();
+    if (els.installAppBtn) els.installAppBtn.hidden = true;
+  });
+
+  if (els.installAppBtn) {
+    els.installAppBtn.addEventListener('click', handleInstallClick);
+  }
+  if (els.installCloseBtn) {
+    els.installCloseBtn.addEventListener('click', closeInstallModal);
+  }
+  if (els.installBackdrop) {
+    els.installBackdrop.addEventListener('click', (e) => {
+      if (e.target === els.installBackdrop) closeInstallModal();
+    });
+  }
+
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !els.modalBackdrop.hidden) {
+    if (e.key === 'Escape' && els.installBackdrop && !els.installBackdrop.hidden) {
+      closeInstallModal();
+    } else if (e.key === 'Escape' && !els.modalBackdrop.hidden) {
       closeRouteModal();
-    } else if (e.key === '/' && els.modalBackdrop.hidden && document.activeElement !== els.searchInput) {
+    } else if (
+      e.key === '/' &&
+      els.modalBackdrop.hidden &&
+      (!els.installBackdrop || els.installBackdrop.hidden) &&
+      document.activeElement !== els.searchInput
+    ) {
       e.preventDefault();
       els.searchInput.focus();
     }
@@ -2036,6 +2181,7 @@ function bindEvents() {
 
 async function init() {
   loadFavorites();
+  syncInstallButton();
   bindEvents();
 
   try {

@@ -4,9 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0f172a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="NT Køreplaner" />
     <title>NT Køreplaner – Nordjyllands Trafikselskab</title>
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="styles.css?v=14" />
+    <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png" />
+    <link rel="stylesheet" href="styles.css?v=15" />
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
   </head>
   <body>
@@ -20,6 +25,19 @@
           </div>
         </div>
         <div class="header-meta">
+          <button
+            id="installAppBtn"
+            class="install-app-btn"
+            type="button"
+            title="Føj NT Køreplaner til din hjemmeskærm"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <rect x="5" y="2" width="14" height="20" rx="2.5" />
+              <path d="M12 7.5v6M9.5 11.2L12 13.7l2.5-2.5" />
+              <line x1="10" y1="18" x2="14" y2="18" />
+            </svg>
+            <span>Føj til hjemmeskærm</span>
+          </button>
           <span id="feedValidity" class="meta-pill">Indlæser GTFS-data…</span>
         </div>
       </div>
@@ -242,6 +260,31 @@
       </div>
     </div>
 
-    <script type="module" src="app.js?v=11"></script>
+    <!-- Føj til hjemmeskærm Modal -->
+    <div id="installBackdrop" class="modal-backdrop install-backdrop" hidden>
+      <div
+        id="installModal"
+        class="modal install-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="installModalTitle"
+      >
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <div class="brand-badge install-brand-badge" aria-hidden="true">NT</div>
+            <div class="modal-title-text">
+              <h2 id="installModalTitle">Føj til hjemmeskærm</h2>
+              <p class="modal-subtitle">Brug NT Køreplaner som en hurtig app</p>
+            </div>
+          </div>
+          <button id="installCloseBtn" class="icon-btn close-btn" type="button" title="Luk (Esc)" aria-label="Luk vejledning">
+            ×
+          </button>
+        </div>
+        <div id="installModalBody" class="install-modal-body"></div>
+      </div>
+    </div>
+
+    <script type="module" src="app.js?v=12"></script>
   </body>
 </html>
