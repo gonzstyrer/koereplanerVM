@@ -1177,6 +1177,24 @@ body.modal-open {
   background: #fffbeb;
 }
 
+.icon-btn.gps-btn.is-located {
+  color: #15803d;
+  border-color: #86efac;
+  background: #dcfce7;
+}
+
+.icon-btn.gps-btn.is-locating {
+  color: #0284c7;
+  border-color: #7dd3fc;
+  background: #e0f2fe;
+  animation: gpsPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes gpsPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
 .close-btn {
   font-size: 1.55rem;
   line-height: 1;
@@ -1484,6 +1502,38 @@ body.modal-open {
   font-weight: 600;
 }
 
+.gps-status-bar {
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  color: #14532d;
+  font-size: 0.82rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gps-status-bar.is-muted {
+  background: #f8fafc;
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
+.gps-jump-btn {
+  border: none;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 .selected-stop-bar {
   padding: 10px 14px;
   border-radius: 10px;
@@ -1678,11 +1728,62 @@ body.modal-open {
   background: #e2e8f0;
 }
 
+.timetable-table tbody tr.is-nearest-stop td,
+.timetable-table tbody tr.is-nearest-stop td.stop-cell {
+  background: #dcfce7 !important;
+  color: #14532d;
+  font-weight: 800;
+}
+
+.timetable-table tbody tr.is-nearest-stop td.stop-cell {
+  box-shadow: inset 5px 0 0 #16a34a;
+}
+
+.timetable-table tbody tr.is-nearest-stop td.col-next {
+  background: #86efac !important;
+  color: #052e16 !important;
+  font-weight: 900;
+}
+
 .timetable-table tbody tr.is-selected-stop td,
 .timetable-table tbody tr.is-selected-stop td.stop-cell {
   background: #dbeafe !important;
   color: #0f172a;
   font-weight: 700;
+}
+
+.timetable-table tbody tr.is-nearest-stop.is-selected-stop td,
+.timetable-table tbody tr.is-nearest-stop.is-selected-stop td.stop-cell {
+  background: #bbf7d0 !important;
+  color: #14532d;
+}
+
+.stop-cell-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stop-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gps-dist-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
 .timetable-table tbody tr.is-endpoint td.stop-cell {

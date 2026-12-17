@@ -40,6 +40,8 @@ const CATEGORY_ORDER = ['bybus', 'regional', 'lokal', 'xbus', 'natbus'];
 const FAV_STORAGE_KEY = 'nt_koereplaner_favs_v1';
 const MAX_SEARCH_SUGGESTIONS = 10;
 const NEARBY_RADII = [500, 1000, 2000, 5000, 10000];
+const MODAL_GPS_NEARBY_MAX_METERS = 2500;
+const MODAL_GPS_CACHE_MS = 60_000;
 
 const state = {
   index: null,
@@ -77,6 +79,12 @@ const state = {
   onlyNight: false,
   stopFilter: '',
   selectedStopIdx: null,
+  modalGpsLocating: false,
+  modalGpsDenied: false,
+  modalGpsNotice: null,
+  nearestStopIdx: null,
+  nearestStopDist: null,
+  didAutoScrollToNearest: false,
 };
 
 // DOM references
@@ -114,6 +122,7 @@ const els = {
   modalRouteTitle: document.getElementById('modalRouteTitle'),
   modalSubtypeBadge: document.getElementById('modalSubtypeBadge'),
   modalRouteSubtitle: document.getElementById('modalRouteSubtitle'),
+  modalGpsBtn: document.getElementById('modalGpsBtn'),
   modalFavBtn: document.getElementById('modalFavBtn'),
   modalPrintBtn: document.getElementById('modalPrintBtn'),
   modalCloseBtn: document.getElementById('modalCloseBtn'),
@@ -129,6 +138,7 @@ const els = {
   stopFilterInput: document.getElementById('stopFilterInput'),
   modalOperatorBar: document.getElementById('modalOperatorBar'),
   modalNotice: document.getElementById('modalNotice'),
+  gpsStatusBar: document.getElementById('gpsStatusBar'),
   selectedStopBar: document.getElementById('selectedStopBar'),
   modalBody: document.getElementById('modalBody'),
   modalDateInfo: document.getElementById('modalDateInfo'),
@@ -1261,6 +1271,7 @@ async function requestUserLocation() {
       lat: pos.coords.latitude,
       lon: pos.coords.longitude,
       accuracy: pos.coords.accuracy,
+      ts: Date.now(),
     };
     state.nearbyLoading = false;
 
@@ -1300,6 +1311,260 @@ async function requestUserLocation() {
   }
 }
 
+/* ---------- Modal GPS Nearest-Stop Highlight ---------- */
+
+function parseUrlSimulatedGps() {
+  const params = new URLSearchParams(location.search);
+  const raw = params.get('gps');
+  if (!raw) return null;
+  const parts = raw.split(',').map(Number);
+  if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+    return { lat: parts[0], lon: parts[1], ts: Date.now(), simulated: true };
+  }
+  return null;
+}
+
+function getActiveTrips(route, dir, date) {
+  let trips = dir.trips.filter((tr) => isServiceActiveOnDate(route.services[tr.s], date));
+  if (state.onlyNight) {
+    trips = trips.filter(isNightTrip);
+  }
+  return trips;
+}
+
+function findNearestStopOnRouteDir(route, dir, pos, activeTrips) {
+  if (!route || !dir || !pos || !state.stopsGeo) return null;
+
+  const routeIdx = state.stopsGeo.routes.indexOf(route.id);
+  if (routeIdx === -1) return null;
+
+  // Map served stop names (lowercased) -> row index in dir.stops
+  const servedNameToIdx = new Map();
+  for (let i = 0; i < dir.stops.length; i++) {
+    if (activeTrips && activeTrips.length > 0 && !activeTrips.some((tr) => tr.t[i] !== null)) continue;
+    const key = dir.stops[i].toLowerCase();
+    if (!servedNameToIdx.has(key)) servedNameToIdx.set(key, i);
+  }
+
+  // Fallback to all stops in dir if no activeTrips on selected day
+  if (servedNameToIdx.size === 0) {
+    for (let i = 0; i < dir.stops.length; i++) {
+      const key = dir.stops[i].toLowerCase();
+      if (!servedNameToIdx.has(key)) servedNameToIdx.set(key, i);
+    }
+  }
+
+  let bestIdx = null;
+  let bestDist = Infinity;
+
+  for (const stop of state.stopsGeo.stops) {
+    const [sLat, sLon, sName, rIdxs] = stop;
+    if (!rIdxs.includes(routeIdx)) continue;
+    const sIdx = servedNameToIdx.get(sName.toLowerCase());
+    if (sIdx === undefined) continue;
+    const dist = distanceMeters(pos.lat, pos.lon, sLat, sLon);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = sIdx;
+    }
+  }
+
+  return bestIdx !== null ? { idx: bestIdx, dist: bestDist } : null;
+}
+
+function updateModalGpsButtonUI() {
+  if (!els.modalGpsBtn) return;
+  const isNear = state.nearestStopIdx !== null && state.nearestStopDist <= MODAL_GPS_NEARBY_MAX_METERS;
+  els.modalGpsBtn.classList.toggle('is-locating', state.modalGpsLocating);
+  els.modalGpsBtn.classList.toggle('is-located', !state.modalGpsLocating && isNear);
+
+  if (state.modalGpsLocating) {
+    els.modalGpsBtn.title = 'Finder din GPS-position…';
+  } else if (isNear && state.currentRoute) {
+    const stopName = state.currentRoute.directions[state.currentDirIdx]?.stops[state.nearestStopIdx] || '';
+    els.modalGpsBtn.title = `Nærmeste: ${stopName} (${formatDistanceDa(state.nearestStopDist)}) – klik for at opdatere`;
+  } else if (state.modalGpsDenied) {
+    els.modalGpsBtn.title = 'GPS-tilladelse afvist – klik for at prøve igen';
+  } else {
+    els.modalGpsBtn.title = 'Find nærmeste stoppested (GPS)';
+  }
+}
+
+function renderGpsStatusBar(dir) {
+  if (!els.gpsStatusBar) return;
+  if (!state.modalGpsNotice) {
+    els.gpsStatusBar.hidden = true;
+    return;
+  }
+  els.gpsStatusBar.hidden = false;
+  els.gpsStatusBar.className = `gps-status-bar ${state.modalGpsNotice.muted ? 'is-muted' : ''}`;
+  els.gpsStatusBar.innerHTML = '';
+
+  const text = document.createElement('span');
+  text.textContent = state.modalGpsNotice.text;
+  els.gpsStatusBar.appendChild(text);
+
+  if (state.modalGpsNotice.stopIdx !== undefined && dir && dir.stops[state.modalGpsNotice.stopIdx]) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gps-jump-btn';
+    btn.textContent = 'Vis stop';
+    btn.addEventListener('click', () => {
+      const targetIdx = state.modalGpsNotice.stopIdx;
+      state.selectedStopIdx = targetIdx;
+      state.modalGpsNotice = null;
+      renderTimetable();
+      scrollToStopRow(targetIdx);
+    });
+    els.gpsStatusBar.appendChild(btn);
+  }
+}
+
+function scrollToStopRow(stopIdx) {
+  requestAnimationFrame(() => {
+    const row = els.modalBody.querySelector(`tr[data-stop-idx="${stopIdx}"]`);
+    if (!row) return;
+    const modalRect = els.timetableModal.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    if (rowRect.top < modalRect.top + 80 || rowRect.bottom > modalRect.bottom - 40) {
+      const targetTop = els.timetableModal.scrollTop + (rowRect.top - modalRect.top) - 180;
+      els.timetableModal.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+    }
+  });
+}
+
+function applyModalGpsToCurrentRoute(manualTrigger = false) {
+  const route = state.currentRoute;
+  if (!route || !state.userCoords || !state.stopsGeo) {
+    state.nearestStopIdx = null;
+    state.nearestStopDist = null;
+    updateModalGpsButtonUI();
+    return;
+  }
+
+  const dir = route.directions[state.currentDirIdx];
+  const activeTrips = getActiveTrips(route, dir, state.selectedDate);
+  const res = findNearestStopOnRouteDir(route, dir, state.userCoords, activeTrips);
+
+  if (!res) {
+    state.nearestStopIdx = null;
+    state.nearestStopDist = null;
+    updateModalGpsButtonUI();
+    return;
+  }
+
+  state.nearestStopIdx = res.idx;
+  state.nearestStopDist = res.dist;
+
+  if (res.dist <= MODAL_GPS_NEARBY_MAX_METERS) {
+    state.modalGpsNotice = null;
+    updateModalGpsButtonUI();
+    renderTimetable();
+    if (!state.didAutoScrollToNearest || manualTrigger) {
+      state.didAutoScrollToNearest = true;
+      scrollToStopRow(res.idx);
+    }
+  } else {
+    if (manualTrigger) {
+      state.modalGpsNotice = {
+        muted: true,
+        text: `Nærmeste stoppested på ruten er ${dir.stops[res.idx]} (${formatDistanceDa(res.dist)} væk)`,
+        stopIdx: res.idx,
+      };
+    } else {
+      state.modalGpsNotice = null;
+    }
+    updateModalGpsButtonUI();
+    renderTimetable();
+  }
+}
+
+async function requestModalGps({ manual = false } = {}) {
+  const sim = parseUrlSimulatedGps();
+  if (sim) {
+    state.userCoords = sim;
+    state.modalGpsLocating = false;
+    try {
+      await loadStopsGeo();
+      if (state.currentRoute) applyModalGpsToCurrentRoute(manual);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  if (!('geolocation' in navigator)) {
+    if (manual) {
+      state.modalGpsNotice = { muted: true, text: 'GPS er ikke tilgængelig i denne browser.' };
+      if (state.currentRoute) renderTimetable();
+    }
+    return;
+  }
+
+  const hasFreshCoords =
+    state.userCoords && (!state.userCoords.ts || Date.now() - state.userCoords.ts < MODAL_GPS_CACHE_MS);
+
+  if (!manual && hasFreshCoords) {
+    try {
+      await loadStopsGeo();
+      if (state.currentRoute) applyModalGpsToCurrentRoute(false);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  if (!manual && state.modalGpsDenied) {
+    updateModalGpsButtonUI();
+    return;
+  }
+
+  state.modalGpsLocating = true;
+  if (manual) state.modalGpsNotice = null;
+  updateModalGpsButtonUI();
+
+  const geoPromise = new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true,
+      timeout: manual ? 12000 : 8000,
+      maximumAge: manual ? 0 : 30000,
+    });
+  });
+
+  try {
+    const [pos] = await Promise.all([geoPromise, loadStopsGeo()]);
+    state.modalGpsLocating = false;
+    state.modalGpsDenied = false;
+    state.userCoords = {
+      lat: pos.coords.latitude,
+      lon: pos.coords.longitude,
+      accuracy: pos.coords.accuracy,
+      ts: Date.now(),
+    };
+    if (state.currentRoute) {
+      applyModalGpsToCurrentRoute(manual);
+    } else {
+      updateModalGpsButtonUI();
+    }
+  } catch (err) {
+    state.modalGpsLocating = false;
+    if (err && err.code === 1) {
+      state.modalGpsDenied = true;
+    }
+    if (manual) {
+      state.modalGpsNotice = {
+        muted: true,
+        text:
+          err && err.code === 1
+            ? 'Giv browseren tilladelse til placering/GPS for at fremhæve nærmeste stoppested.'
+            : 'Kunne ikke finde din GPS-position lige nu.',
+      };
+      if (state.currentRoute) renderTimetable();
+    }
+    updateModalGpsButtonUI();
+  }
+}
+
 /* ---------- Modal & Timetable Rendering ---------- */
 
 async function loadRouteData(routeId) {
@@ -1328,6 +1593,7 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
   els.timetableModal.scrollTop = 0;
   els.modalBody.innerHTML = '<div class="loading-state">Henter køreplan…</div>';
   els.selectedStopBar.hidden = true;
+  if (els.gpsStatusBar) els.gpsStatusBar.hidden = true;
   els.modalOperatorBar.hidden = true;
   els.modalOperatorBar.innerHTML = '';
   els.modalNotice.hidden = true;
@@ -1339,6 +1605,10 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
   state.onlyNight = Boolean(options.onlyNight);
   state.stopFilter = '';
   state.selectedStopIdx = null;
+  state.modalGpsNotice = null;
+  state.nearestStopIdx = null;
+  state.nearestStopDist = null;
+  state.didAutoScrollToNearest = false;
   els.onlyUpcomingChk.checked = false;
   els.onlyNightChk.checked = state.onlyNight;
   els.stopFilterInput.value = '';
@@ -1398,14 +1668,13 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
       els.modalNotice.hidden = true;
     }
 
-    // Pre-select nearest stop when opened from "Nær mig"
+    // Pre-pick direction containing nearest stop when opened from "Nær mig" (highlighted in-table via GPS)
     if (options.nearestStopName && Array.isArray(route.directions)) {
       const targetStop = options.nearestStopName.toLowerCase();
       for (let dIdx = 0; dIdx < route.directions.length; dIdx++) {
         const sIdx = route.directions[dIdx].stops.findIndex((s) => s.toLowerCase() === targetStop);
         if (sIdx !== -1) {
           state.currentDirIdx = dIdx;
-          state.selectedStopIdx = sIdx;
           break;
         }
       }
@@ -1418,6 +1687,8 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
     renderDirectionButtons();
     syncDayControls();
     renderTimetable();
+    updateModalGpsButtonUI();
+    requestModalGps({ manual: false });
   } catch (err) {
     els.modalBody.innerHTML = `<div class="no-trips-box"><h3>Kunne ikke indlæse køreplanen</h3><p>${err.message}</p></div>`;
   }
@@ -1451,8 +1722,13 @@ function renderDirectionButtons() {
     btn.addEventListener('click', () => {
       state.currentDirIdx = idx;
       state.selectedStopIdx = null;
+      state.didAutoScrollToNearest = false;
       renderDirectionButtons();
-      renderTimetable();
+      if (state.userCoords && state.stopsGeo) {
+        applyModalGpsToCurrentRoute(false);
+      } else {
+        renderTimetable();
+      }
     });
     els.directionSwitch.appendChild(btn);
   });
@@ -1467,8 +1743,13 @@ function renderDirectionButtons() {
     flipBtn.addEventListener('click', () => {
       state.currentDirIdx = (state.currentDirIdx + 1) % route.directions.length;
       state.selectedStopIdx = null;
+      state.didAutoScrollToNearest = false;
       renderDirectionButtons();
-      renderTimetable();
+      if (state.userCoords && state.stopsGeo) {
+        applyModalGpsToCurrentRoute(false);
+      } else {
+        renderTimetable();
+      }
     });
     els.directionSwitch.appendChild(flipBtn);
   }
@@ -1646,11 +1927,7 @@ function renderTimetable() {
   const nowMins = now.getHours() * 60 + now.getMinutes();
 
   // Filter trips active on selected date
-  let activeTrips = dir.trips.filter((tr) => isServiceActiveOnDate(route.services[tr.s], date));
-
-  if (state.onlyNight) {
-    activeTrips = activeTrips.filter(isNightTrip);
-  }
+  let activeTrips = getActiveTrips(route, dir, date);
 
   // Footer info
   const dateLabel = formatDateDa(date);
@@ -1669,6 +1946,7 @@ function renderTimetable() {
   }
 
   renderOperatorBar(route, activeTrips);
+  renderGpsStatusBar(dir);
   renderSelectedStopSummary(dir, activeTrips, isToday, nowMins);
 
   if (activeTrips.length === 0) {
@@ -1726,9 +2004,14 @@ function renderTimetable() {
   }
 
   // Determine next upcoming trip index (when viewing Today)
+  // Prefer manually selected stop, otherwise nearby GPS stop, otherwise first stop of trip
   let nextTripIdx = -1;
   if (isToday) {
-    const refStopIdx = state.selectedStopIdx !== null ? state.selectedStopIdx : null;
+    const gpsNearbyIdx =
+      state.nearestStopIdx !== null && state.nearestStopDist <= MODAL_GPS_NEARBY_MAX_METERS
+        ? state.nearestStopIdx
+        : null;
+    const refStopIdx = state.selectedStopIdx !== null ? state.selectedStopIdx : gpsNearbyIdx;
     for (let i = 0; i < activeTrips.length; i++) {
       const tr = activeTrips[i];
       const checkTime = refStopIdx !== null ? tr.t[refStopIdx] : tr.t.find(Boolean);
@@ -1811,13 +2094,32 @@ function renderTimetable() {
 
   for (const sIdx of visibleStopIndices) {
     const trEl = document.createElement('tr');
+    trEl.dataset.stopIdx = String(sIdx);
+    const isNearestRow = sIdx === state.nearestStopIdx && state.nearestStopDist <= MODAL_GPS_NEARBY_MAX_METERS;
+    if (isNearestRow) trEl.classList.add('is-nearest-stop');
     if (sIdx === state.selectedStopIdx) trEl.classList.add('is-selected-stop');
     if (sIdx === firstVisible || sIdx === lastVisible) trEl.classList.add('is-endpoint');
 
     const stopTd = document.createElement('td');
     stopTd.className = 'stop-cell';
-    stopTd.textContent = dir.stops[sIdx];
-    stopTd.title = `${dir.stops[sIdx]} – klik for at fremhæve`;
+    stopTd.title = `${dir.stops[sIdx]}${isNearestRow ? ` (${formatDistanceDa(state.nearestStopDist)} væk)` : ''} – klik for at fremhæve`;
+
+    const inner = document.createElement('div');
+    inner.className = 'stop-cell-inner';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'stop-name-text';
+    nameSpan.textContent = dir.stops[sIdx];
+    inner.appendChild(nameSpan);
+
+    if (isNearestRow) {
+      const distBadge = document.createElement('span');
+      distBadge.className = 'gps-dist-badge';
+      distBadge.textContent = `📍 ${formatDistanceDa(state.nearestStopDist)}`;
+      inner.appendChild(distBadge);
+    }
+
+    stopTd.appendChild(inner);
     stopTd.addEventListener('click', () => {
       state.selectedStopIdx = state.selectedStopIdx === sIdx ? null : sIdx;
       renderTimetable();
@@ -2096,6 +2398,15 @@ function bindEvents() {
       closeRouteModal(true);
     }
   });
+
+  if (els.modalGpsBtn) {
+    els.modalGpsBtn.addEventListener('click', () => {
+      if (state.currentRoute) {
+        state.modalGpsDenied = false;
+        requestModalGps({ manual: true });
+      }
+    });
+  }
 
   els.modalFavBtn.addEventListener('click', () => {
     if (state.currentRoute) toggleFavorite(state.currentRoute.id);
