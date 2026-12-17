@@ -42,6 +42,7 @@ const MAX_SEARCH_SUGGESTIONS = 10;
 const NEARBY_RADII = [500, 1000, 2000, 5000, 10000];
 const MODAL_GPS_NEARBY_MAX_METERS = 2500;
 const MODAL_GPS_CACHE_MS = 60_000;
+const MODAL_GPS_SKIP_AUTO_KEY = 'nt_modal_gps_skip_auto_v1';
 
 const state = {
   index: null,
@@ -1479,6 +1480,25 @@ function applyModalGpsToCurrentRoute(manualTrigger = false) {
   }
 }
 
+function isMobileTouchDevice() {
+  return (
+    window.matchMedia('(pointer: coarse)').matches ||
+    /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '')
+  );
+}
+
+async function getGeoPermissionState() {
+  if (!navigator.permissions || typeof navigator.permissions.query !== 'function') {
+    return 'unknown';
+  }
+  try {
+    const res = await navigator.permissions.query({ name: 'geolocation' });
+    return res.state; // 'granted' | 'prompt' | 'denied'
+  } catch {
+    return 'unknown';
+  }
+}
+
 async function requestModalGps({ manual = false } = {}) {
   const sim = parseUrlSimulatedGps();
   if (sim) {
@@ -1514,9 +1534,39 @@ async function requestModalGps({ manual = false } = {}) {
     return;
   }
 
-  if (!manual && state.modalGpsDenied) {
-    updateModalGpsButtonUI();
-    return;
+  if (!manual) {
+    if (state.modalGpsDenied) {
+      updateModalGpsButtonUI();
+      return;
+    }
+    const perm = await getGeoPermissionState();
+    if (perm === 'denied') {
+      state.modalGpsDenied = true;
+      updateModalGpsButtonUI();
+      return;
+    }
+    // Never auto-prompt on desktop unless geolocation permission is already granted
+    if (!isMobileTouchDevice() && perm !== 'granted') {
+      updateModalGpsButtonUI();
+      return;
+    }
+    // On mobile, if user previously dismissed/denied in this session, don't keep nagging
+    if (perm !== 'granted') {
+      try {
+        if (sessionStorage.getItem(MODAL_GPS_SKIP_AUTO_KEY) === '1') {
+          updateModalGpsButtonUI();
+          return;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+  } else {
+    try {
+      sessionStorage.removeItem(MODAL_GPS_SKIP_AUTO_KEY);
+    } catch {
+      // ignore
+    }
   }
 
   state.modalGpsLocating = true;
@@ -1550,6 +1600,13 @@ async function requestModalGps({ manual = false } = {}) {
     state.modalGpsLocating = false;
     if (err && err.code === 1) {
       state.modalGpsDenied = true;
+    }
+    if (!manual) {
+      try {
+        sessionStorage.setItem(MODAL_GPS_SKIP_AUTO_KEY, '1');
+      } catch {
+        // ignore
+      }
     }
     if (manual) {
       state.modalGpsNotice = {
