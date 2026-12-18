@@ -7,6 +7,231 @@ const OUT_DIR = path.resolve('public/data');
 const ROUTES_OUT_DIR = path.join(OUT_DIR, 'routes');
 
 const NT_AGENCY_ID = '206';
+const MIDTTRAFIK_AGENCY_ID = '281';
+// De 6 Midttrafik-grænseruter som NT selv har køreplan-opslag for på ntrejse.dk (MT0040, MT0061, MT0064, MT0230, MT0235, MT0237)
+const MIDTTRAFIK_BORDER_LINES = new Set(['40', '61', '64', '230', '235', '237']);
+
+// Supplerende NT-ruter fra ntrejse.dk, der ikke indgår i Rejseplanens åbne GTFS-feed:
+// - T1–T4: Bestillings-teletaxi i Aalborg
+// - 470: Trekantsruten (sommersæson juni–august: bus Hobro–Handest, veterantog Handest–Mariager, Svanen Mariager–Hobro)
+// - SvømV: Skolesvømmekørsel i Vesthimmerlands Kommune (ikke offentlig kørsel)
+const SUPPLEMENTAL_NT_ROUTES = [
+  {
+    id: 'nt_T1',
+    shortName: 'T1',
+    category: 'lokal',
+    categories: ['lokal'],
+    isTele: true,
+    scheduleType: 'on_demand',
+    area: 'Aalborg',
+    subtype: 'Teletaxi',
+    badge: 'Teletaxi',
+    summary: 'Diskovej – Vejgaard – Aalborg St. – Hasseris – Mølholmsvej',
+    operatingDays: 'Mandag – lørdag',
+    phone: '99 34 11 14',
+    notice:
+      'Bestillingskørsel (Teletaxi): Ring til NT på tlf. 99 34 11 14 senest 1 time før afgang. Bestillingscentralen er åben alle dage kl. 8.00–16.00.',
+    pdfUrl: 'https://media.ntbus.dk/timetables/1161/Koereplan_T1.pdf',
+    externalLinks: [
+      { label: 'Åbn køreplan (PDF)', url: 'https://media.ntbus.dk/timetables/1161/Koereplan_T1.pdf' },
+      { label: 'Om Teletaxi på ntrejse.dk', url: 'https://www.ntrejse.dk/din-rejse/telebus-og-teletaxi' },
+    ],
+    bidirectional: true,
+    stops: [
+      { lat: 57.02074, lon: 9.95164, name: 'Diskovej' },
+      { lat: 57.02973, lon: 9.94436, name: 'Sohngårdsholmsvej' },
+      { lat: 57.04025, lon: 9.94906, name: 'Vejgaard Bymidte' },
+      { lat: 57.04170, lon: 9.93944, name: 'Sjællandsgade' },
+      { lat: 57.04251, lon: 9.92596, name: 'Jyllandsgade' },
+      { lat: 57.04139, lon: 9.91838, name: 'Aalborg St. (Område C)' },
+      { lat: 57.04805, lon: 9.91565, name: 'Vesterbro' },
+      { lat: 57.05386, lon: 9.90505, name: 'Dannebrogsgade (Aalborg Vestby)' },
+      { lat: 57.05562, lon: 9.89341, name: 'Vestre Fjordvej' },
+      { lat: 57.03493, lon: 9.88367, name: 'Hasseris Bymidte' },
+      { lat: 57.03986, lon: 9.87977, name: 'Svalegårdsvej' },
+      { lat: 57.04763, lon: 9.87031, name: 'Mølholmsvej' },
+    ],
+  },
+  {
+    id: 'nt_T2',
+    shortName: 'T2',
+    category: 'lokal',
+    categories: ['lokal'],
+    isTele: true,
+    scheduleType: 'on_demand',
+    area: 'Aalborg',
+    subtype: 'Teletaxi',
+    badge: 'Teletaxi',
+    summary: 'Lindholm Søpark – Nørresundby Torv – Aalborg St. – Skalborg – City Syd',
+    operatingDays: 'Mandag – lørdag',
+    phone: '99 34 11 14',
+    notice:
+      'Bestillingskørsel (Teletaxi): Ring til NT på tlf. 99 34 11 14 senest 1 time før afgang. Bestillingscentralen er åben alle dage kl. 8.00–16.00.',
+    pdfUrl: 'https://media.ntbus.dk/timetables/1161/Koereplan_T2.pdf',
+    externalLinks: [
+      { label: 'Åbn køreplan (PDF)', url: 'https://media.ntbus.dk/timetables/1161/Koereplan_T2.pdf' },
+      { label: 'Om Teletaxi på ntrejse.dk', url: 'https://www.ntrejse.dk/din-rejse/telebus-og-teletaxi' },
+    ],
+    bidirectional: true,
+    stops: [
+      { lat: 57.06778, lon: 9.91105, name: 'Lindholm Søpark' },
+      { lat: 57.05788, lon: 9.92237, name: 'Nørresundby Torv' },
+      { lat: 57.04863, lon: 9.92141, name: 'Nytorv (Aalborg)' },
+      { lat: 57.04139, lon: 9.91838, name: 'Aalborg St. (Område C)' },
+      { lat: 57.03465, lon: 9.90494, name: 'Kornblomstvej' },
+      { lat: 57.02688, lon: 9.90287, name: 'Revlingbakken' },
+      { lat: 57.01424, lon: 9.88673, name: 'Skalborg Kirke' },
+      { lat: 57.00935, lon: 9.87941, name: 'Digtervejen' },
+      { lat: 56.99792, lon: 9.86709, name: 'City Syd' },
+    ],
+  },
+  {
+    id: 'nt_T3',
+    shortName: 'T3',
+    category: 'lokal',
+    categories: ['lokal'],
+    isTele: true,
+    scheduleType: 'on_demand',
+    area: 'Aalborg',
+    subtype: 'Teletaxi',
+    badge: 'Teletaxi',
+    summary: 'Nørresundby Torv – Nr. Uttrup Torv – Lindholm St. – Lindholm Brygge',
+    operatingDays: 'Mandag – lørdag',
+    phone: '99 34 11 14',
+    notice:
+      'Bestillingskørsel (Teletaxi): Ring til NT på tlf. 99 34 11 14 senest 1 time før afgang. Bestillingscentralen er åben alle dage kl. 8.00–16.00.',
+    pdfUrl: 'https://media.ntbus.dk/timetables/1161/Koereplan_T3.pdf',
+    externalLinks: [
+      { label: 'Åbn køreplan (PDF)', url: 'https://media.ntbus.dk/timetables/1161/Koereplan_T3.pdf' },
+      { label: 'Om Teletaxi på ntrejse.dk', url: 'https://www.ntrejse.dk/din-rejse/telebus-og-teletaxi' },
+    ],
+    bidirectional: true,
+    stops: [
+      { lat: 57.05788, lon: 9.92237, name: 'Nørresundby Torv' },
+      { lat: 57.05948, lon: 9.92278, name: 'Tinghusgade' },
+      { lat: 57.06002, lon: 9.93205, name: 'Østergade' },
+      { lat: 57.05902, lon: 9.93781, name: 'Engvej' },
+      { lat: 57.06868, lon: 9.94568, name: 'Nr. Uttrup Torv' },
+      { lat: 57.07059, lon: 9.92620, name: 'Forbindelsesvejen' },
+      { lat: 57.07252, lon: 9.92112, name: 'Strubjerg' },
+      { lat: 57.06674, lon: 9.90450, name: 'Lindholm St.' },
+      { lat: 57.06644, lon: 9.90139, name: 'Lindholm Brygge' },
+    ],
+  },
+  {
+    id: 'nt_T4',
+    shortName: 'T4',
+    category: 'lokal',
+    categories: ['lokal'],
+    isTele: true,
+    scheduleType: 'on_demand',
+    area: 'Aalborg',
+    subtype: 'Teletaxi',
+    badge: 'Teletaxi',
+    summary: 'Østerport – Hennedal – Øster Uttrup – Skallerupvej – Østhavnen',
+    operatingDays: 'Mandag – søndag',
+    phone: '99 34 11 14',
+    notice:
+      'Bestillingskørsel (Teletaxi): Ring til NT på tlf. 99 34 11 14 senest 1 time før afgang. Bestillingscentralen er åben alle dage kl. 8.00–16.00.',
+    pdfUrl: 'https://media.ntbus.dk/timetables/1161/Teletaxi_T4.pdf',
+    externalLinks: [
+      { label: 'Åbn køreplan (PDF)', url: 'https://media.ntbus.dk/timetables/1161/Teletaxi_T4.pdf' },
+      { label: 'Om Teletaxi på ntrejse.dk', url: 'https://www.ntrejse.dk/din-rejse/telebus-og-teletaxi' },
+    ],
+    bidirectional: true,
+    stops: [
+      { lat: 57.04528, lon: 9.94540, name: 'Østerport' },
+      { lat: 57.04552, lon: 9.94632, name: 'Skibsbyggerivej' },
+      { lat: 57.05360, lon: 9.96107, name: 'Rørdalsvej' },
+      { lat: 57.06254, lon: 9.99023, name: 'Hennedal' },
+      { lat: 57.04674, lon: 9.96734, name: 'Øster Uttrup' },
+      { lat: 57.04158, lon: 10.00735, name: 'Vejrholm' },
+      { lat: 57.03877, lon: 10.01384, name: 'Skallerupvej' },
+      { lat: 57.04639, lon: 10.01322, name: 'Ved Dammen' },
+      { lat: 57.02918, lon: 10.01165, name: 'Tranholmvej' },
+      { lat: 57.04534, lon: 10.05585, name: 'Langerak' },
+      { lat: 57.04595, lon: 10.05820, name: 'Østhavnen' },
+    ],
+  },
+  {
+    id: 'nt_470',
+    shortName: '470',
+    category: 'lokal',
+    categories: ['lokal'],
+    isTele: false,
+    scheduleType: 'seasonal',
+    area: 'Mariagerfjord',
+    subtype: 'Trekantsruten (sommer)',
+    badge: 'Sommer',
+    summary: 'Trekantsruten (bus – tog – skib): Hobro – Handest – Mariager – Hobro',
+    operatingDays: 'Sommersæson (primo juni – ultimo august)',
+    phone: '35 11 35 39',
+    notice:
+      'Bemærk: Rute 470 (Trekantsruten) kører kun i sommersæsonen (primo juni – ultimo august) som rundtur med bus (Hobro–Handest), veterantog (Handest–Mariager) og skibet Svanen (Mariager–Hobro). Billet købes online hos FjordTours.',
+    pdfUrl: null,
+    externalLinks: [
+      { label: 'Fartplan & billet (FjordTours)', url: 'https://www.fjordtours.dk/mariager-fjord/fartplan-trekantsruten/' },
+      { label: 'Mariager-Handest Veteranjernbane', url: 'https://mhvj.eu/koereplanen-for-2026/' },
+    ],
+    bidirectional: true,
+    stops: [
+      { lat: 56.63818, lon: 9.80038, name: 'Hobro Havn (Søndre Kajgade 10)' },
+      { lat: 56.56972, lon: 9.82085, name: 'Handest Station (Bus / Veterantog)' },
+      { lat: 56.65330, lon: 9.97760, name: 'Mariager Havn (Ny Havnevej 6 / Svanen)' },
+    ],
+    seasonalTable: [
+      {
+        title: 'Bus: Hobro Havn → Handest Station (med uret)',
+        columns: ['Strækning', 'Transport', 'Tur A', 'Tur B'],
+        rows: [
+          ['Hobro Havn → Handest St.', 'Bus (rute 470)', '11:15 – 11:30', '15:05 – 15:20'],
+          ['Handest St. → Mariager', 'Veterantog', '12:10 – 12:55', '15:35 – 16:20'],
+          ['Mariager → Hobro Havn', 'Skibet Svanen', '10:00 – 11:15', '13:45 – 15:00'],
+        ],
+      },
+      {
+        title: 'Bus: Handest Station → Hobro Havn (mod uret)',
+        columns: ['Strækning', 'Transport', 'Tur A', 'Tur B', 'Tur C'],
+        rows: [
+          ['Mariager → Handest St.', 'Veterantog', '—', '10:50 – 11:35', '14:15 – 15:00'],
+          ['Handest St. → Hobro Havn', 'Bus (rute 470)', '10:55 – 11:10', '12:00 – 12:15', '15:25 – 15:40'],
+          ['Hobro Havn → Mariager', 'Skibet Svanen', '12:15 – 13:30', '12:15 / 15:45', '15:45 – 17:00'],
+        ],
+      },
+    ],
+  },
+  {
+    id: 'nt_SvomV',
+    shortName: 'SvømV',
+    category: 'lokal',
+    categories: ['lokal'],
+    isTele: false,
+    scheduleType: 'non_public',
+    area: 'Vesthimmerland',
+    subtype: 'Skolekørsel (ikke offentlig)',
+    badge: 'Ikke offentlig',
+    summary: 'Svømmekørsel i Vesthimmerlands Kommune',
+    operatingDays: 'Skoledage (lukket skolekørsel)',
+    phone: '',
+    notice:
+      'Ikke offentlig kørsel: Denne køreplan gælder udelukkende lukket skolesvømmekørsel i Vesthimmerlands Kommune.',
+    pdfUrl: 'https://media.ntbus.dk/timetables/1160/VH-Sv%C3%B8mmek%C3%B8rsel_2026-2027_red.pdf',
+    externalLinks: [
+      {
+        label: 'Åbn Svømmeplan (PDF)',
+        url: 'https://media.ntbus.dk/timetables/1160/VH-Sv%C3%B8mmek%C3%B8rsel_2026-2027_red.pdf',
+      },
+    ],
+    bidirectional: false,
+    stops: [
+      { lat: 56.95670, lon: 9.24900, name: 'Løgstør — Lanternen Svømmehal' },
+      { lat: 56.76971, lon: 9.33304, name: 'Farsø — Dronning Ingrid Hallerne' },
+      { lat: 56.79739, lon: 9.49044, name: 'Aars — Svømmecenter Vesthimmerland' },
+      { lat: 56.80179, lon: 9.52539, name: 'Aars — Aars Svømmehal' },
+      { lat: 56.69190, lon: 9.48155, name: 'Aalestrup — Aalestrup Idrætscenter' },
+    ],
+  },
+];
 
 function parseCsvLine(line) {
   const res = [];
@@ -125,6 +350,29 @@ function classifyRoute(route, sampleText) {
   const isNight = /N$/i.test(sn);
   const isFlex = /F$/i.test(sn);
 
+  // 0. Officielle Midttrafik-grænseruter som NT udgiver på ntrejse.dk (40, 61, 64, 230, 235, 237)
+  if (route.agencyId === MIDTTRAFIK_AGENCY_ID) {
+    if (sn === '61') {
+      return {
+        category: 'xbus',
+        area: 'Ekspresbus',
+        subtype: 'Expresbus (Midttrafik)',
+        badge: 'Midttrafik',
+        notice: 'Planlægges af Midttrafik i samarbejde med NT (ekspresbus i Nordjylland mellem Aalborg og Aalestrup, videre til Viborg).',
+        pdfUrl: 'https://www.midttrafik.dk/koreplaner/',
+      };
+    }
+    const mtArea = sn === '40' ? 'Morsø' : 'Mariagerfjord';
+    return {
+      category: 'regional',
+      area: mtArea,
+      subtype: 'Regionalbus (Midttrafik)',
+      badge: 'Midttrafik',
+      notice: 'Midttrafik varetager planlægningen af denne grænserute i samarbejde med NT.',
+      pdfUrl: 'https://www.midttrafik.dk/koreplaner/',
+    };
+  }
+
   // 1. Natbusser (ren natbus-kategori: 21N-27N, 52N, 72N, 73N osv.)
   if (isNight) {
     const isCityNight = num !== null && num >= 1 && num <= 29;
@@ -175,17 +423,9 @@ function classifyRoute(route, sampleText) {
     };
   }
 
-  // 3. Bybus (1-19 + Aalborg Natbus 21N-27N, except Frederikshavn skoleruter 11-13)
+  // 3. Bybus (1-19 inkl. Frederikshavn 11-13)
   if (num !== null && num >= 1 && num <= 29) {
     const city = detectCityForBybus(sampleText);
-    if (city === 'Frederikshavn' && num >= 11 && num <= 19) {
-      return {
-        category: 'lokal',
-        area: 'Frederikshavn',
-        subtype: 'Skole-/lokalbus',
-        badge: null,
-      };
-    }
     let subtype = 'Bybus';
     let badge = null;
     if (city === 'Aalborg' && sn === '2') {
@@ -360,17 +600,26 @@ async function main() {
 
   const ntRoutes = new Map();
   for (const row of rRows) {
-    if (row[rIdx.agency_id] !== NT_AGENCY_ID) continue;
+    const agencyId = row[rIdx.agency_id];
+    const shortName = (row[rIdx.route_short_name] || '').trim();
+    const routeType = (row[rIdx.route_type] || '').trim();
+    const isNt = agencyId === NT_AGENCY_ID;
+    const isBorderMt =
+      agencyId === MIDTTRAFIK_AGENCY_ID &&
+      routeType === '3' &&
+      MIDTTRAFIK_BORDER_LINES.has(shortName);
+    if (!isNt && !isBorderMt) continue;
     const id = row[rIdx.route_id];
     ntRoutes.set(id, {
       id,
-      shortName: row[rIdx.route_short_name],
+      agencyId,
+      shortName,
       longName: row[rIdx.route_long_name],
-      routeType: row[rIdx.route_type],
+      routeType,
       trips: [],
     });
   }
-  console.log(`   Fundet ${ntRoutes.size} NT-ruter.`);
+  console.log(`   Fundet ${ntRoutes.size} NT- og grænseruter.`);
 
   console.log('2/5 Indlæser trips.txt for NT...');
   const { headers: tHead, rows: tRows } = readCsvSync(path.join(RAW_DIR, 'trips.txt'));
@@ -522,6 +771,20 @@ async function main() {
     const validTrips = route.trips.filter((t) => t.stops.length > 0);
     if (validTrips.length === 0) continue;
 
+    // For Midttrafik border routes, verify the route actually serves the NT region (avoids e.g. Aarhus route 40)
+    if (route.agencyId === MIDTTRAFIK_AGENCY_ID) {
+      const ntStopsHit = new Set();
+      for (const t of validTrips) {
+        for (const st of t.stops) {
+          const c = stopCoords.get(st.stopId);
+          if (c && c[0] >= 56.55 && c[0] <= 57.76 && c[1] >= 8.15 && c[1] <= 11.20) {
+            ntStopsHit.add(st.stopId);
+          }
+        }
+      }
+      if (ntStopsHit.size < 2) continue;
+    }
+
     // Sort stops within each trip
     for (const t of validTrips) {
       t.stops.sort((a, b) => a.seq - b.seq);
@@ -670,6 +933,8 @@ async function main() {
       summary,
       feedStart,
       feedEnd,
+      ...(meta.notice ? { notice: meta.notice } : {}),
+      ...(meta.pdfUrl ? { pdfUrl: meta.pdfUrl } : {}),
       services: routeServices,
       directions,
     };
@@ -684,6 +949,7 @@ async function main() {
     const searchStops = [...allShortStopNames].slice(0, 60).join(' | ');
     const nightKeyword = categories.includes('natbus') ? ' natbus nat' : '';
     const teleKeyword = meta.isTele ? ' telebus bestil flex' : '';
+    const mtKeyword = meta.badge === 'Midttrafik' ? ' midttrafik' : '';
 
     indexRoutes.push({
       id: route.id,
@@ -698,7 +964,94 @@ async function main() {
       summary,
       tripCount: validTrips.length,
       dirCount: directions.length,
-      search: `${route.shortName} ${meta.area} ${meta.subtype}${nightKeyword}${teleKeyword} ${summary} ${headsigns.join(' ')} ${searchStops}`.toLowerCase(),
+      search: `${route.shortName} ${meta.area} ${meta.subtype}${nightKeyword}${teleKeyword}${mtKeyword} ${summary} ${headsigns.join(' ')} ${searchStops}`.toLowerCase(),
+    });
+  }
+
+  // Tilføj de 6 supplerende NT-ruter fra ntrejse.dk (Teletaxi T1–T4, Trekantsruten 470, SvømV)
+  for (const sup of SUPPLEMENTAL_NT_ROUTES) {
+    const fwdStops = sup.stops.map((s) => s.name);
+    const revStops = [...fwdStops].reverse();
+    const directions = [
+      {
+        id: '0',
+        label: sup.bidirectional
+          ? `${fwdStops[0]} → ${fwdStops[fwdStops.length - 1]}`
+          : sup.summary,
+        from: fwdStops[0],
+        to: fwdStops[fwdStops.length - 1],
+        headsign: fwdStops[fwdStops.length - 1],
+        stops: fwdStops,
+        trips: [],
+      },
+    ];
+    if (sup.bidirectional) {
+      directions.push({
+        id: '1',
+        label: `${revStops[0]} → ${revStops[revStops.length - 1]}`,
+        from: revStops[0],
+        to: revStops[revStops.length - 1],
+        headsign: revStops[revStops.length - 1],
+        stops: revStops,
+        trips: [],
+      });
+    }
+
+    const routeData = {
+      id: sup.id,
+      shortName: sup.shortName,
+      category: sup.category,
+      categories: sup.categories,
+      hasNightTrips: false,
+      isTele: Boolean(sup.isTele),
+      isSupplemental: true,
+      scheduleType: sup.scheduleType,
+      area: sup.area,
+      subtype: sup.subtype,
+      badge: sup.badge,
+      summary: sup.summary,
+      operatingDays: sup.operatingDays,
+      phone: sup.phone || '',
+      notice: sup.notice,
+      pdfUrl: sup.pdfUrl || null,
+      externalLinks: sup.externalLinks || [],
+      ...(sup.seasonalTable ? { seasonalTable: sup.seasonalTable } : {}),
+      feedStart,
+      feedEnd,
+      services: {},
+      directions,
+    };
+
+    fs.writeFileSync(
+      path.join(ROUTES_OUT_DIR, `${sup.id}.json`),
+      JSON.stringify(routeData),
+      'utf8'
+    );
+
+    const stopSearch = fwdStops.join(' | ');
+    const extraKw =
+      sup.scheduleType === 'on_demand'
+        ? ' teletaxi telebus bestil flex 99341114'
+        : sup.scheduleType === 'seasonal'
+          ? ' trekantsruten sommer svanen veterantog hobro handest mariager'
+          : ' svømmekørsel skolekørsel ikke offentlig svømmehal vesthimmerland';
+
+    indexRoutes.push({
+      id: sup.id,
+      shortName: sup.shortName,
+      category: sup.category,
+      categories: sup.categories,
+      hasNightTrips: false,
+      isTele: Boolean(sup.isTele),
+      isSupplemental: true,
+      scheduleType: sup.scheduleType,
+      area: sup.area,
+      subtype: sup.subtype,
+      badge: sup.badge,
+      summary: sup.summary,
+      tripCount: 0,
+      dirCount: directions.length,
+      search: `${sup.shortName} ${sup.area} ${sup.subtype}${extraKw} ${sup.summary} ${stopSearch}`.toLowerCase(),
     });
   }
 
@@ -746,6 +1099,23 @@ async function main() {
     for (const rid of routeIds) {
       const rIdx = routeIdToIdx.get(rid);
       if (rIdx !== undefined) entry.routeIdxs.add(rIdx);
+    }
+  }
+
+  // Register supplemental route stop coordinates for GPS "Nær mig"
+  for (const sup of SUPPLEMENTAL_NT_ROUTES) {
+    const rIdx = routeIdToIdx.get(sup.id);
+    if (rIdx === undefined) continue;
+    for (const st of sup.stops) {
+      const lat = Math.round(st.lat * 1e5) / 1e5;
+      const lon = Math.round(st.lon * 1e5) / 1e5;
+      const key = `${lat},${lon}|${st.name}`;
+      let entry = geoMerged.get(key);
+      if (!entry) {
+        entry = { lat, lon, name: st.name, routeIdxs: new Set() };
+        geoMerged.set(key, entry);
+      }
+      entry.routeIdxs.add(rIdx);
     }
   }
 

@@ -797,6 +797,9 @@ body.modal-open {
 .route-tag.tag-natbus { background: #312e81; color: #f8fafc; }
 .route-tag.tag-xbus-nat { background: #312e81; color: #fde68a; }
 .route-tag.tag-tele { background: var(--telebus-soft); color: var(--telebus-dark); }
+.route-tag.tag-sommer { background: #fef3c7; color: #92400e; }
+.route-tag.tag-private { background: #fee2e2; color: #991b1b; }
+.route-tag.tag-midt { background: #e0f2fe; color: #075985; }
 
 .fav-toggle {
   flex-shrink: 0;
@@ -2152,6 +2155,173 @@ body.modal-open {
   .modal-footer-hint {
     display: none;
   }
+}
+
+/* Supplerende NT-ruter (Teletaxi T1–T4, Trekantsruten 470, SvømV) */
+.supplemental-panel {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.supplemental-summary-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.supplemental-days {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.supplemental-desc {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.supplemental-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.supplemental-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-decoration: none;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--text);
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.supplemental-btn:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.supplemental-btn.is-primary {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+.supplemental-btn.is-primary:hover {
+  background: #1e293b;
+}
+
+.supplemental-btn.is-phone {
+  background: var(--telebus-soft);
+  color: var(--telebus-dark);
+  border-color: #99f6e4;
+}
+
+.supplemental-section-title {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.supplemental-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.supplemental-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+.supplemental-table th,
+.supplemental-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.supplemental-table th {
+  background: #f1f5f9;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.supplemental-table tr:last-child td {
+  border-bottom: none;
+}
+
+.supplemental-table tr.is-bus-leg td {
+  background: #fffbeb;
+  font-weight: 600;
+}
+
+.supplemental-stops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.supplemental-stop-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.88rem;
+  color: var(--text);
+}
+
+.supplemental-stop-item:last-child {
+  border-bottom: none;
+}
+
+.supplemental-stop-item.is-nearest-stop {
+  background: #f0fdf4;
+  font-weight: 700;
+}
+
+.supplemental-stop-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.supplemental-stop-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 0.74rem;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
 }
 
 /* Print support */

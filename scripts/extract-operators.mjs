@@ -943,6 +943,11 @@ async function main() {
     if (!fs.existsSync(routePath)) continue;
     const routeData = JSON.parse(fs.readFileSync(routePath, 'utf8'));
 
+    if (routeData.isSupplemental || routeData.badge === 'Midttrafik') {
+      report.withoutOperators++;
+      continue;
+    }
+
     const match = matchGtfsRouteToNtSchedule(idxRoute, details);
     const pdfUrl = match?.pdfs?.[0]?.url || null;
 

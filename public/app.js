@@ -128,6 +128,7 @@ const els = {
   modalPrintBtn: document.getElementById('modalPrintBtn'),
   modalCloseBtn: document.getElementById('modalCloseBtn'),
   directionSwitch: document.getElementById('directionSwitch'),
+  controlsRow: document.querySelector('.controls-row'),
   dayPills: document.querySelectorAll('.day-pill'),
   datePickerBtn: document.getElementById('datePickerBtn'),
   datePickerLabel: document.getElementById('datePickerLabel'),
@@ -339,7 +340,9 @@ function toggleFavorite(routeId) {
 
 function getBadgeClass(route) {
   if (route.subtype === 'Plusbus') return 'cat-plusbus';
-  if (route.isTele || route.badge === 'Telebus' || route.badge === 'Flex') return 'cat-telebus';
+  if (route.isTele || route.badge === 'Telebus' || route.badge === 'Teletaxi' || route.badge === 'Flex') {
+    return 'cat-telebus';
+  }
   return `cat-${route.category}`;
 }
 
@@ -351,7 +354,10 @@ function getTagClass(badge) {
   if (b === 'færge') return 'tag-faerge';
   if (b === 'natbus') return 'tag-natbus';
   if (b === 'xbus · nat') return 'tag-xbus-nat';
-  if (b === 'telebus' || b === 'bestil' || b === 'flex') return 'tag-tele';
+  if (b === 'telebus' || b === 'teletaxi' || b === 'bestil' || b === 'flex') return 'tag-tele';
+  if (b === 'sommer') return 'tag-sommer';
+  if (b === 'ikke offentlig') return 'tag-private';
+  if (b === 'midttrafik') return 'tag-midt';
   return '';
 }
 
@@ -1716,13 +1722,20 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
     els.modalRouteSubtitle.textContent = `${catLabel} · ${route.area}${route.subtype ? ` (${route.subtype})` : ''}`;
     updateModalFavButton();
 
-    // Notice for Telebus / Bestil
-    if (route.isTele || route.badge === 'Telebus' || route.badge === 'Bestil' || route.badge === 'Flex') {
+    // Notice for supplemental routes, Midttrafik border routes, or Telebus / Bestil
+    if (route.notice) {
+      els.modalNotice.textContent = route.notice;
+      els.modalNotice.hidden = false;
+    } else if (route.isTele || route.badge === 'Telebus' || route.badge === 'Bestil' || route.badge === 'Flex') {
       els.modalNotice.textContent =
         'Bemærk: Dette er en telebus / bestillingsrute. Turen kører kun ved forudgående bestilling hos NT.';
       els.modalNotice.hidden = false;
     } else {
       els.modalNotice.hidden = true;
+    }
+
+    if (els.controlsRow) {
+      els.controlsRow.hidden = Boolean(route.isSupplemental);
     }
 
     // Pre-pick direction containing nearest stop when opened from "Nær mig" (highlighted in-table via GPS)
@@ -1842,7 +1855,7 @@ function getOperatorIndexMap(route) {
 
 function renderOperatorBar(route, activeTrips = []) {
   const ops = route && Array.isArray(route.operators) ? route.operators : [];
-  if (ops.length === 0) {
+  if (ops.length === 0 && route?.badge !== 'Midttrafik') {
     els.modalOperatorBar.hidden = true;
     els.modalOperatorBar.innerHTML = '';
     return;
@@ -1858,7 +1871,14 @@ function renderOperatorBar(route, activeTrips = []) {
   const label = document.createElement('span');
   label.className = 'operator-bar-label';
 
-  if (ops.length === 1) {
+  if (ops.length === 0 && route?.badge === 'Midttrafik') {
+    label.textContent = 'Trafikselskab:';
+    content.appendChild(label);
+    const nameEl = document.createElement('span');
+    nameEl.className = 'operator-single-name';
+    nameEl.textContent = 'Midttrafik (samarbejde med NT)';
+    content.appendChild(nameEl);
+  } else if (ops.length === 1) {
     label.textContent = 'Vognmand:';
     content.appendChild(label);
 
@@ -1894,8 +1914,9 @@ function renderOperatorBar(route, activeTrips = []) {
     pdfLink.href = route.pdfUrl;
     pdfLink.target = '_blank';
     pdfLink.rel = 'noopener noreferrer';
-    pdfLink.textContent = 'NT PDF ↗';
-    pdfLink.title = 'Åbn officiel PDF-køreplan hos NT';
+    pdfLink.textContent = route.badge === 'Midttrafik' ? 'Midttrafik ↗' : 'NT PDF ↗';
+    pdfLink.title =
+      route.badge === 'Midttrafik' ? 'Åbn køreplaner hos Midttrafik' : 'Åbn officiel PDF-køreplan hos NT';
     els.modalOperatorBar.appendChild(pdfLink);
   }
 }
@@ -1973,11 +1994,158 @@ function renderSelectedStopSummary(dir, activeTrips, isToday, nowMins) {
   els.selectedStopBar.appendChild(timesWrap);
 }
 
+function renderSupplementalTimetable(route, dir) {
+  els.modalOperatorBar.hidden = true;
+  els.modalOperatorBar.innerHTML = '';
+  els.selectedStopBar.hidden = true;
+  renderGpsStatusBar(dir);
+  els.modalDateInfo.textContent = `${route.operatingDays || route.subtype || ''} · Kilde: ntrejse.dk`;
+
+  const panel = document.createElement('div');
+  panel.className = 'supplemental-panel';
+
+  const summaryBox = document.createElement('div');
+  summaryBox.className = 'supplemental-summary-box';
+
+  if (route.operatingDays) {
+    const daysEl = document.createElement('div');
+    daysEl.className = 'supplemental-days';
+    daysEl.textContent = `Kørselsperiode: ${route.operatingDays}`;
+    summaryBox.appendChild(daysEl);
+  }
+
+  const descEl = document.createElement('p');
+  descEl.className = 'supplemental-desc';
+  if (route.scheduleType === 'on_demand') {
+    descEl.textContent =
+      'Teletaxi kører efter bestilling i det angivne område uden fast minuttabel i GTFS. Ved bestilling tilstræber NT afhentning tættest muligt på dit ønskede tidspunkt (op til 15 min før eller 45 min efter).';
+  } else if (route.scheduleType === 'seasonal') {
+    descEl.textContent =
+      'Trekantsruten (rute 470) er en sommerrute fra primo juni til ultimo august, der forbinder Hobro, Handest og Mariager med bus, veterantog og skibet Svanen.';
+  } else {
+    descEl.textContent =
+      'Denne køreplan omfatter lukket skolesvømmekørsel i Vesthimmerlands Kommune og er ikke offentlig rutekørsel. Se den officielle PDF for skolernes konkrete afgangstider.';
+  }
+  summaryBox.appendChild(descEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'supplemental-actions';
+
+  const links = Array.isArray(route.externalLinks) ? route.externalLinks : [];
+  links.forEach((lnk, idx) => {
+    const a = document.createElement('a');
+    a.className = `supplemental-btn${idx === 0 ? ' is-primary' : ''}`;
+    a.href = lnk.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = `${lnk.label} ↗`;
+    actions.appendChild(a);
+  });
+
+  if (route.phone) {
+    const tel = document.createElement('a');
+    tel.className = 'supplemental-btn is-phone';
+    tel.href = `tel:${route.phone.replace(/\s+/g, '')}`;
+    tel.textContent = `📞 Bestil: ${route.phone}`;
+    actions.appendChild(tel);
+  }
+
+  summaryBox.appendChild(actions);
+  panel.appendChild(summaryBox);
+
+  // Seasonal timetable tables (e.g. Rute 470 Trekantsruten)
+  if (Array.isArray(route.seasonalTable) && route.seasonalTable.length > 0) {
+    const activeTable = route.seasonalTable[state.currentDirIdx] || route.seasonalTable[0];
+    if (activeTable) {
+      const sec = document.createElement('div');
+      const h3 = document.createElement('h3');
+      h3.className = 'supplemental-section-title';
+      h3.textContent = activeTable.title;
+      sec.appendChild(h3);
+
+      const wrap = document.createElement('div');
+      wrap.className = 'supplemental-table-wrap';
+      const tbl = document.createElement('table');
+      tbl.className = 'supplemental-table';
+
+      const thead = document.createElement('thead');
+      const hr = document.createElement('tr');
+      for (const col of activeTable.columns) {
+        const th = document.createElement('th');
+        th.textContent = col;
+        hr.appendChild(th);
+      }
+      thead.appendChild(hr);
+      tbl.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      for (const row of activeTable.rows) {
+        const tr = document.createElement('tr');
+        if (String(row[1] || '').toLowerCase().includes('bus')) {
+          tr.className = 'is-bus-leg';
+        }
+        for (const cell of row) {
+          const td = document.createElement('td');
+          td.textContent = cell;
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      wrap.appendChild(tbl);
+      sec.appendChild(wrap);
+      panel.appendChild(sec);
+    }
+  }
+
+  // Stop list for active direction
+  if (dir && Array.isArray(dir.stops) && dir.stops.length > 0) {
+    const sec = document.createElement('div');
+    const h3 = document.createElement('h3');
+    h3.className = 'supplemental-section-title';
+    h3.textContent =
+      route.scheduleType === 'non_public'
+        ? `Svømmehaller i Vesthimmerland (${dir.stops.length})`
+        : `Betjente stoppesteder / strækning (${dir.stops.length})`;
+    sec.appendChild(h3);
+
+    const ol = document.createElement('ol');
+    ol.className = 'supplemental-stops';
+    dir.stops.forEach((stopName, sIdx) => {
+      const li = document.createElement('li');
+      const isNearest = sIdx === state.nearestStopIdx && state.nearestStopDist <= MODAL_GPS_NEARBY_MAX_METERS;
+      li.className = `supplemental-stop-item${isNearest ? ' is-nearest-stop' : ''}`;
+
+      const left = document.createElement('span');
+      left.className = 'supplemental-stop-left';
+      left.innerHTML = `<span class="supplemental-stop-num">${sIdx + 1}</span><span>${escapeHtml(stopName)}</span>`;
+      li.appendChild(left);
+
+      if (isNearest) {
+        const distBadge = document.createElement('span');
+        distBadge.className = 'gps-dist-badge';
+        distBadge.textContent = `📍 ${formatDistanceDa(state.nearestStopDist)}`;
+        li.appendChild(distBadge);
+      }
+      ol.appendChild(li);
+    });
+    sec.appendChild(ol);
+    panel.appendChild(sec);
+  }
+
+  els.modalBody.innerHTML = '';
+  els.modalBody.appendChild(panel);
+}
+
 function renderTimetable() {
   const route = state.currentRoute;
   if (!route) return;
 
   const dir = route.directions[state.currentDirIdx];
+  if (route.isSupplemental) {
+    renderSupplementalTimetable(route, dir);
+    return;
+  }
   const date = state.selectedDate;
   const now = new Date();
   const isToday = isSameCalendarDay(date, now);
