@@ -11,7 +11,7 @@
     <title>NT Køreplaner – Nordjyllands Trafikselskab</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png" />
-    <link rel="stylesheet" href="styles.css?v=17" />
+    <link rel="stylesheet" href="styles.css?v=22" />
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
   </head>
   <body>
@@ -114,7 +114,31 @@
             <span>Natbus</span>
             <span class="cat-count" id="count-natbus">–</span>
           </button>
+          <span class="cat-divider" aria-hidden="true"></span>
+          <button
+            id="onlyRunningBtn"
+            class="cat-tab running-filter-btn"
+            type="button"
+            aria-pressed="false"
+            title="Skjul køreplaner der ikke kører på den valgte dag (inkl. ferier og helligdage)"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2" />
+              <line x1="16" y1="2" x2="16" y2="6" />
+              <line x1="8" y1="2" x2="8" y2="6" />
+              <line x1="3" y1="10" x2="21" y2="10" />
+              <path d="M9 15.5l2 2 4-4" />
+            </svg>
+            <span id="onlyRunningBtnText">Kører i dag</span>
+          </button>
+          <label id="runningDateWrap" class="cat-tab running-date-btn" hidden title="Vælg en anden dato at filtrere på">
+            <span id="runningDateLabel">Dato</span>
+            <span aria-hidden="true">▾</span>
+            <input id="runningDateInput" type="date" aria-label="Vælg dato for kørende linjer" />
+          </label>
         </nav>
+
+        <div id="runningFilterBanner" class="running-filter-banner" hidden aria-live="polite"></div>
       </section>
 
       <section id="nearbySection" class="route-section nearby-section" hidden aria-live="polite">
@@ -178,7 +202,7 @@
       >
         <div class="modal-header">
           <div class="modal-title-wrap">
-            <span id="modalRouteBadge" class="modal-route-badge">–</span>
+            <a id="modalRouteBadge" class="modal-route-badge" target="_blank" rel="noopener noreferrer">–</a>
             <div class="modal-title-text">
               <div class="modal-title-row">
                 <h2 id="modalRouteTitle">Indlæser…</h2>
@@ -292,6 +316,41 @@
       </div>
     </div>
 
-    <script type="module" src="app.js?v=15"></script>
+    <!-- NT Telebus-info Modal (til telebusser uden PDF) -->
+    <div id="ntInfoBackdrop" class="modal-backdrop nt-info-backdrop" hidden>
+      <div
+        id="ntInfoModal"
+        class="modal nt-info-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ntInfoTitle"
+      >
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <span id="ntInfoBadge" class="modal-route-badge cat-telebus">–</span>
+            <div class="modal-title-text">
+              <h2 id="ntInfoTitle">NT Telebus-info</h2>
+              <p id="ntInfoSubtitle" class="modal-subtitle"></p>
+            </div>
+          </div>
+          <button id="ntInfoCloseBtn" class="icon-btn close-btn" type="button" title="Luk (Esc)" aria-label="Luk telebus-info">
+            ×
+          </button>
+        </div>
+        <div id="ntInfoBody" class="nt-info-body"></div>
+        <div class="modal-footer nt-info-footer">
+          <a
+            id="ntInfoExternalLink"
+            class="operator-pdf-link"
+            href="https://www.ntrejse.dk/din-rejse/find-din-koereplan"
+            target="_blank"
+            rel="noopener noreferrer"
+          >Åbn på ntrejse.dk ↗</a>
+          <button id="ntInfoDoneBtn" class="btn-secondary" type="button">Tilbage til køreplan</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="app.js?v=22"></script>
   </body>
 </html>

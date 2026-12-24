@@ -165,14 +165,10 @@ const SUPPLEMENTAL_NT_ROUTES = [
     badge: 'Sommer',
     summary: 'Trekantsruten (bus – tog – skib): Hobro – Handest – Mariager – Hobro',
     operatingDays: 'Sommersæson (primo juni – ultimo august)',
-    phone: '35 11 35 39',
     notice:
-      'Bemærk: Rute 470 (Trekantsruten) kører kun i sommersæsonen (primo juni – ultimo august) som rundtur med bus (Hobro–Handest), veterantog (Handest–Mariager) og skibet Svanen (Mariager–Hobro). Billet købes online hos FjordTours.',
+      'Bemærk: Rute 470 (Trekantsruten) kører kun i sommersæsonen (primo juni – ultimo august) som rundtur med bus (Hobro–Handest), veterantog (Handest–Mariager) og skibet Svanen (Mariager–Hobro). Bestilling og køb af billet samt links til seværdigheder findes under "NT info & tekst ↗" øverst.',
     pdfUrl: null,
-    externalLinks: [
-      { label: 'Fartplan & billet (FjordTours)', url: 'https://www.fjordtours.dk/mariager-fjord/fartplan-trekantsruten/' },
-      { label: 'Mariager-Handest Veteranjernbane', url: 'https://mhvj.eu/koereplanen-for-2026/' },
-    ],
+    externalLinks: [],
     bidirectional: true,
     stops: [
       { lat: 56.63818, lon: 9.80038, name: 'Hobro Havn (Søndre Kajgade 10)' },
@@ -291,6 +287,44 @@ function timeToMinutes(gtfsTime) {
   if (!gtfsTime) return 0;
   const parts = gtfsTime.split(':');
   return Number(parts[0]) * 60 + Number(parts[1]);
+}
+
+function parseYmdUtcMs(ymd) {
+  return Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)) - 1, Number(ymd.slice(6, 8)));
+}
+
+function buildFeedDaysList(feedStart, feedEnd) {
+  const startMs = parseYmdUtcMs(feedStart);
+  const endMs = parseYmdUtcMs(feedEnd);
+  const days = [];
+  for (let ms = startMs; ms <= endMs; ms += 86400000) {
+    const d = new Date(ms);
+    const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+    const jsDay = d.getUTCDay();
+    const gtfsWd = jsDay === 0 ? 6 : jsDay - 1;
+    days.push({ ymd, gtfsWd });
+  }
+  return days;
+}
+
+function isServiceActiveOnYmd(svc, ymd, gtfsWd) {
+  if (!svc) return false;
+  if (svc.rem && svc.rem.includes(ymd)) return false;
+  if (svc.add && svc.add.includes(ymd)) return true;
+  if (ymd < svc.start || ymd > svc.end) return false;
+  return svc.days[gtfsWd] === 1;
+}
+
+function encodeDayBitmaskHex(boolArray) {
+  let hex = '';
+  for (let i = 0; i < boolArray.length; i += 4) {
+    let nibble = 0;
+    for (let b = 0; b < 4 && i + b < boolArray.length; b++) {
+      if (boolArray[i + b]) nibble |= 1 << b;
+    }
+    hex += nibble.toString(16);
+  }
+  return hex;
 }
 
 function detectCityForBybus(text) {
@@ -765,6 +799,7 @@ async function main() {
 
   const indexRoutes = [];
   const stopToRouteIds = new Map();
+  const feedDays = buildFeedDaysList(feedStart, feedEnd);
 
   for (const route of ntRoutes.values()) {
     // Filter out any trips with no stop_times
@@ -951,6 +986,20 @@ async function main() {
     const teleKeyword = meta.isTele ? ' telebus bestil flex' : '';
     const mtKeyword = meta.badge === 'Midttrafik' ? ' midttrafik' : '';
 
+    // Compute daily operating bitmasks across the full GTFS feed window (includes school days, holidays & weekends)
+    const activeServiceIdsAll = [...new Set(validTrips.map((t) => t.serviceId))];
+    const activeServiceIdsNight = [...new Set(validTrips.filter((t) => t.stops[0] && t.stops[0].mins >= 24 * 60).map((t) => t.serviceId))];
+
+    const runMask = encodeDayBitmaskHex(
+      feedDays.map(({ ymd, gtfsWd }) => activeServiceIdsAll.some((sid) => isServiceActiveOnYmd(services.get(sid), ymd, gtfsWd)))
+    );
+    const nightRunMask =
+      meta.category === 'xbus' && hasNightTrips
+        ? encodeDayBitmaskHex(
+            feedDays.map(({ ymd, gtfsWd }) => activeServiceIdsNight.some((sid) => isServiceActiveOnYmd(services.get(sid), ymd, gtfsWd)))
+          )
+        : undefined;
+
     indexRoutes.push({
       id: route.id,
       shortName: route.shortName,
@@ -964,11 +1013,14 @@ async function main() {
       summary,
       tripCount: validTrips.length,
       dirCount: directions.length,
+      runMask,
+      ...(nightRunMask ? { nightRunMask } : {}),
       search: `${route.shortName} ${meta.area} ${meta.subtype}${nightKeyword}${teleKeyword}${mtKeyword} ${summary} ${headsigns.join(' ')} ${searchStops}`.toLowerCase(),
     });
   }
 
   // Tilføj de 6 supplerende NT-ruter fra ntrejse.dk (Teletaxi T1–T4, Trekantsruten 470, SvømV)
+  const zeroRunMask = encodeDayBitmaskHex(feedDays.map(() => false));
   for (const sup of SUPPLEMENTAL_NT_ROUTES) {
     const fwdStops = sup.stops.map((s) => s.name);
     const revStops = [...fwdStops].reverse();
@@ -1051,6 +1103,7 @@ async function main() {
       summary: sup.summary,
       tripCount: 0,
       dirCount: directions.length,
+      ...(sup.scheduleType === 'seasonal' || sup.scheduleType === 'closed' ? { runMask: zeroRunMask } : {}),
       search: `${sup.shortName} ${sup.area} ${sup.subtype}${extraKw} ${sup.summary} ${stopSearch}`.toLowerCase(),
     });
   }

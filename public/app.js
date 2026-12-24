@@ -48,6 +48,8 @@ const state = {
   index: null,
   activeCategory: 'all',
   areaFilter: { bybus: 'all', regional: 'all', lokal: 'all', xbus: 'all', natbus: 'all' },
+  onlyRunning: false,
+  filterDate: null, // Date object (defaults to today)
   searchQuery: '',
   favorites: new Set(),
   routeCache: new Map(),
@@ -95,6 +97,14 @@ const els = {
   installBackdrop: document.getElementById('installBackdrop'),
   installCloseBtn: document.getElementById('installCloseBtn'),
   installModalBody: document.getElementById('installModalBody'),
+  ntInfoBackdrop: document.getElementById('ntInfoBackdrop'),
+  ntInfoBadge: document.getElementById('ntInfoBadge'),
+  ntInfoTitle: document.getElementById('ntInfoTitle'),
+  ntInfoSubtitle: document.getElementById('ntInfoSubtitle'),
+  ntInfoBody: document.getElementById('ntInfoBody'),
+  ntInfoExternalLink: document.getElementById('ntInfoExternalLink'),
+  ntInfoCloseBtn: document.getElementById('ntInfoCloseBtn'),
+  ntInfoDoneBtn: document.getElementById('ntInfoDoneBtn'),
   searchBox: document.getElementById('searchBox'),
   searchInput: document.getElementById('searchInput'),
   clearSearchBtn: document.getElementById('clearSearchBtn'),
@@ -109,7 +119,13 @@ const els = {
   nearbyRadiusChips: document.getElementById('nearbyRadiusChips'),
   nearbyStatus: document.getElementById('nearbyStatus'),
   nearbyGrid: document.getElementById('nearbyGrid'),
-  catTabs: document.querySelectorAll('.cat-tab'),
+  catTabs: document.querySelectorAll('.cat-tab[data-category]'),
+  onlyRunningBtn: document.getElementById('onlyRunningBtn'),
+  onlyRunningBtnText: document.getElementById('onlyRunningBtnText'),
+  runningDateWrap: document.getElementById('runningDateWrap'),
+  runningDateLabel: document.getElementById('runningDateLabel'),
+  runningDateInput: document.getElementById('runningDateInput'),
+  runningFilterBanner: document.getElementById('runningFilterBanner'),
   favoritesSection: document.getElementById('favoritesSection'),
   favoritesGrid: document.getElementById('favoritesGrid'),
   favCount: document.getElementById('favCount'),
@@ -194,6 +210,122 @@ function isSameCalendarDay(a, b) {
     a.getMonth() === b.getMonth() &&
     a.getDate() === b.getDate()
   );
+}
+
+function getTodayNoon() {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0);
+}
+
+function getFeedDayOffset(date, feedStart) {
+  if (!date || !feedStart) return -1;
+  const startUtc = Date.UTC(
+    Number(feedStart.slice(0, 4)),
+    Number(feedStart.slice(4, 6)) - 1,
+    Number(feedStart.slice(6, 8))
+  );
+  const targetUtc = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  return Math.round((targetUtc - startUtc) / 86400000);
+}
+
+function isBitSetInHexMask(hexMask, dayIdx) {
+  if (!hexMask || dayIdx < 0) return true;
+  const charIdx = Math.floor(dayIdx / 4);
+  if (charIdx >= hexMask.length) return true;
+  const nibble = parseInt(hexMask[charIdx], 16);
+  if (Number.isNaN(nibble)) return true;
+  return (nibble & (1 << (dayIdx % 4))) !== 0;
+}
+
+function isFilterDateInFeedWindow() {
+  if (!state.index || !state.filterDate) return false;
+  const ymd = toYYYYMMDD(state.filterDate);
+  return ymd >= state.index.feedStart && ymd <= state.index.feedEnd;
+}
+
+function routeRunsOnFilterDate(route, cat = null) {
+  if (!state.onlyRunning || !state.index || !state.filterDate) return true;
+  if (!isFilterDateInFeedWindow()) return true;
+  const dayIdx = getFeedDayOffset(state.filterDate, state.index.feedStart);
+  if (cat === 'natbus' && route.nightRunMask) {
+    return isBitSetInHexMask(route.nightRunMask, dayIdx);
+  }
+  return isBitSetInHexMask(route.runMask, dayIdx);
+}
+
+function syncRunningFilterUI(matchingTotal = null, allTotal = null) {
+  if (!els.onlyRunningBtn) return;
+  const today = getTodayNoon();
+  const date = state.filterDate || today;
+  const isToday = isSameCalendarDay(date, today);
+  const shortDate = date.toLocaleDateString('da-DK', { weekday: 'short', day: 'numeric', month: 'short' });
+
+  els.onlyRunningBtn.classList.toggle('active', state.onlyRunning);
+  els.onlyRunningBtn.setAttribute('aria-pressed', String(state.onlyRunning));
+  els.onlyRunningBtnText.textContent = !state.onlyRunning || isToday ? 'Kører i dag' : `Kører ${shortDate}`;
+
+  if (els.runningDateWrap) {
+    els.runningDateWrap.hidden = !state.onlyRunning;
+    if (els.runningDateLabel) {
+      els.runningDateLabel.textContent = isToday ? 'Skift dag' : shortDate;
+    }
+    if (els.runningDateInput) {
+      els.runningDateInput.value = toInputDate(date);
+    }
+  }
+
+  if (!els.runningFilterBanner) return;
+  if (!state.onlyRunning || !state.index) {
+    els.runningFilterBanner.hidden = true;
+    return;
+  }
+
+  els.runningFilterBanner.hidden = false;
+  const inWindow = isFilterDateInFeedWindow();
+  els.runningFilterBanner.classList.toggle('is-warn', !inWindow);
+  els.runningFilterBanner.innerHTML = '';
+
+  const text = document.createElement('span');
+  if (!inWindow) {
+    text.textContent = `Datoen ${formatDateDa(date)} ligger uden for GTFS-perioden (${formatShortDateDa(
+      state.index.feedStart
+    )} – ${formatShortDateDa(state.index.feedEnd)}), så alle linjer vises.`;
+  } else {
+    const shown = matchingTotal ?? 0;
+    const total = allTotal ?? state.index.routes.length;
+    const hidden = Math.max(0, total - shown);
+    text.textContent = `Viser kun linjer der kører ${formatDateDa(date)} (${shown} af ${total} linjer · ${hidden} kører ikke)`;
+  }
+  els.runningFilterBanner.appendChild(text);
+
+  const actions = document.createElement('div');
+  actions.className = 'running-banner-actions';
+
+  if (!isToday) {
+    const todayBtn = document.createElement('button');
+    todayBtn.type = 'button';
+    todayBtn.className = 'running-banner-btn';
+    todayBtn.textContent = 'I dag';
+    todayBtn.addEventListener('click', () => {
+      state.filterDate = getTodayNoon();
+      renderOverview();
+      if (state.nearbyOpen) renderNearbySection();
+    });
+    actions.appendChild(todayBtn);
+  }
+
+  const showAllBtn = document.createElement('button');
+  showAllBtn.type = 'button';
+  showAllBtn.className = 'running-banner-btn';
+  showAllBtn.textContent = 'Vis alle';
+  showAllBtn.addEventListener('click', () => {
+    state.onlyRunning = false;
+    renderOverview();
+    if (state.nearbyOpen) renderNearbySection();
+  });
+  actions.appendChild(showAllBtn);
+
+  els.runningFilterBanner.appendChild(actions);
 }
 
 function getGtfsWeekdayIndex(date) {
@@ -702,6 +834,7 @@ function getSearchSuggestions(rawQuery) {
   // Score routes
   const scoredRoutes = [];
   for (const route of state.index.routes) {
+    if (!routeRunsOnFilterDate(route)) continue;
     const s = scoreRouteSuggestion(route, q, tokens);
     if (s > 0) {
       scoredRoutes.push({
@@ -926,16 +1059,21 @@ function renderOverview() {
   const routes = state.index.routes;
   const q = state.searchQuery.trim();
 
-  // Filter by search first so counts reflect active search
+  // Filter by search first, then by "Kører i dag" operating calendar if active
   const searchMatched = routes.filter((r) => matchesSearch(r, q));
+  const runningMatched = searchMatched.filter((r) => routeRunsOnFilterDate(r));
 
-  document.getElementById('count-all').textContent = searchMatched.length;
+  syncRunningFilterUI(runningMatched.length, searchMatched.length);
+
+  document.getElementById('count-all').textContent = runningMatched.length;
   for (const cat of CATEGORY_ORDER) {
-    document.getElementById(`count-${cat}`).textContent = searchMatched.filter((r) => routeMatchesCategory(r, cat)).length;
+    document.getElementById(`count-${cat}`).textContent = searchMatched.filter(
+      (r) => routeMatchesCategory(r, cat) && routeRunsOnFilterDate(r, cat)
+    ).length;
   }
 
-  // Favorites section (shown when there are favorites matching search)
-  const favRoutes = searchMatched.filter((r) => state.favorites.has(r.id));
+  // Favorites section (shown when there are favorites matching search + active day filter)
+  const favRoutes = runningMatched.filter((r) => state.favorites.has(r.id));
   if (favRoutes.length > 0 && state.activeCategory === 'all') {
     els.favoritesSection.hidden = false;
     els.favCount.textContent = `${favRoutes.length} ${favRoutes.length === 1 ? 'linje' : 'linjer'}`;
@@ -953,7 +1091,7 @@ function renderOverview() {
   let totalRendered = 0;
 
   for (const cat of visibleCategories) {
-    const catRoutesAll = searchMatched.filter((r) => routeMatchesCategory(r, cat));
+    const catRoutesAll = searchMatched.filter((r) => routeMatchesCategory(r, cat) && routeRunsOnFilterDate(r, cat));
     if (catRoutesAll.length === 0) continue;
 
     const meta = CATEGORY_META[cat];
@@ -1118,7 +1256,7 @@ function computeNearbyRoutes(lat, lon, radiusMeters) {
     for (const rIdx of rIdxs) {
       const rid = geoRoutes[rIdx];
       const route = routeById.get(rid);
-      if (!route) continue;
+      if (!route || !routeRunsOnFilterDate(route)) continue;
       const prev = bestPerRoute.get(rid);
       if (!prev || dist < prev.distance) {
         bestPerRoute.set(rid, { route, stopName: sName, distance: dist });
@@ -1683,7 +1821,19 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
   try {
     const route = await loadRouteData(routeId);
     state.currentRoute = route;
-    state.selectedDate = resolveDayModeDate('today', route, 0);
+    if (state.onlyRunning && state.filterDate && !isSameCalendarDay(state.filterDate, getTodayNoon())) {
+      state.dayMode = 'custom';
+      state.selectedDate = new Date(
+        state.filterDate.getFullYear(),
+        state.filterDate.getMonth(),
+        state.filterDate.getDate(),
+        12,
+        0,
+        0
+      );
+    } else {
+      state.selectedDate = resolveDayModeDate('today', route, 0);
+    }
 
     // Show "Kun natafgange" toggle on Xbus routes that also run at night
     const showNightToggle = route.category === 'xbus' && Boolean(route.hasNightTrips);
@@ -1707,7 +1857,16 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
 
     // Header
     els.modalRouteBadge.textContent = route.shortName;
-    els.modalRouteBadge.className = `modal-route-badge ${getBadgeClass(route)}`;
+    els.modalRouteBadge.className = `modal-route-badge ${getBadgeClass(route)}${route.mapUrl ? ' has-map-link' : ''}`;
+    if (route.mapUrl) {
+      els.modalRouteBadge.href = route.mapUrl;
+      els.modalRouteBadge.title = 'Klik for at åbne rutekort solo i ny fane';
+      els.modalRouteBadge.setAttribute('aria-label', `Linje ${route.shortName} – åbn rutekort`);
+    } else {
+      els.modalRouteBadge.removeAttribute('href');
+      els.modalRouteBadge.removeAttribute('title');
+      els.modalRouteBadge.removeAttribute('aria-label');
+    }
     els.modalRouteTitle.textContent = route.summary || `Linje ${route.shortName}`;
 
     if (route.badge) {
@@ -1726,6 +1885,9 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
     if (route.notice) {
       els.modalNotice.textContent = route.notice;
       els.modalNotice.hidden = false;
+    } else if (route.ntInfo) {
+      // Specific telebus phone + "NT info & tekst ↗" bar is rendered in #modalOperatorBar
+      els.modalNotice.hidden = true;
     } else if (route.isTele || route.badge === 'Telebus' || route.badge === 'Bestil' || route.badge === 'Flex') {
       els.modalNotice.textContent =
         'Bemærk: Dette er en telebus / bestillingsrute. Turen kører kun ved forudgående bestilling hos NT.';
@@ -1853,9 +2015,79 @@ function getOperatorIndexMap(route) {
   return map;
 }
 
+function openNtInfoModal(route) {
+  if (!route || !route.ntInfo || !els.ntInfoBackdrop) return;
+  const info = route.ntInfo;
+
+  els.ntInfoBadge.textContent = route.shortName;
+  els.ntInfoBadge.className = `modal-route-badge ${getBadgeClass(route)}`;
+  els.ntInfoTitle.textContent = info.title || `Linje ${route.shortName} – Telebus-info`;
+  els.ntInfoSubtitle.textContent = `${route.area || 'NT'} · Officiel information fra ntrejse.dk${info.sid ? ` (${info.sid})` : ''}`;
+  els.ntInfoExternalLink.href = info.ntUrl || 'https://www.ntrejse.dk/din-rejse/find-din-koereplan';
+
+  els.ntInfoBody.innerHTML = '';
+
+  if (info.topText || info.phone || (info.outboundLinks && info.outboundLinks.length > 0)) {
+    const box = document.createElement('div');
+    box.className = 'nt-info-highlight';
+    if (info.topText) {
+      const p = document.createElement('p');
+      p.textContent = info.topText;
+      box.appendChild(p);
+    }
+
+    if (info.phone || (info.outboundLinks && info.outboundLinks.length > 0)) {
+      const actions = document.createElement('div');
+      actions.className = 'nt-info-actions';
+      if (info.phone) {
+        const tel = document.createElement('a');
+        tel.className = 'nt-info-call-btn';
+        tel.href = `tel:${info.phone.replace(/\s+/g, '')}`;
+        tel.textContent = `📞 Bestil på tlf. ${info.phone}`;
+        actions.appendChild(tel);
+      }
+      for (const lnk of info.outboundLinks || []) {
+        const a = document.createElement('a');
+        a.className = 'nt-info-ext-btn';
+        a.href = lnk.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = `${lnk.label} ↗`;
+        actions.appendChild(a);
+      }
+      box.appendChild(actions);
+    }
+    els.ntInfoBody.appendChild(box);
+  }
+
+  const bodyText = info.bottomText || info.description || '';
+  if (bodyText) {
+    const textWrap = document.createElement('div');
+    textWrap.className = 'nt-info-text';
+    const blocks = bodyText.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+    for (const block of blocks) {
+      const p = document.createElement('p');
+      p.textContent = block;
+      textWrap.appendChild(p);
+    }
+    els.ntInfoBody.appendChild(textWrap);
+  }
+
+  els.ntInfoBackdrop.hidden = false;
+  els.ntInfoBackdrop.scrollTop = 0;
+}
+
+function closeNtInfoModal() {
+  if (els.ntInfoBackdrop) {
+    els.ntInfoBackdrop.hidden = true;
+  }
+}
+
 function renderOperatorBar(route, activeTrips = []) {
   const ops = route && Array.isArray(route.operators) ? route.operators : [];
-  if (ops.length === 0 && route?.badge !== 'Midttrafik') {
+  const hasNtInfo = Boolean(route && route.ntInfo);
+  const hasNtUrl = Boolean(route && route.ntUrl && route.badge !== 'Midttrafik');
+  if (ops.length === 0 && route?.badge !== 'Midttrafik' && !hasNtInfo && !hasNtUrl) {
     els.modalOperatorBar.hidden = true;
     els.modalOperatorBar.innerHTML = '';
     return;
@@ -1878,6 +2110,17 @@ function renderOperatorBar(route, activeTrips = []) {
     nameEl.className = 'operator-single-name';
     nameEl.textContent = 'Midttrafik (samarbejde med NT)';
     content.appendChild(nameEl);
+  } else if (ops.length === 0 && hasNtInfo) {
+    label.textContent = 'Telebus (bestil):';
+    content.appendChild(label);
+    if (route.ntInfo.phone) {
+      const phoneLink = document.createElement('a');
+      phoneLink.className = 'operator-phone-link';
+      phoneLink.href = `tel:${route.ntInfo.phone.replace(/\s+/g, '')}`;
+      phoneLink.textContent = `📞 ${route.ntInfo.phone}`;
+      phoneLink.title = 'Ring og bestil telebussen';
+      content.appendChild(phoneLink);
+    }
   } else if (ops.length === 1) {
     label.textContent = 'Vognmand:';
     content.appendChild(label);
@@ -1906,18 +2149,63 @@ function renderOperatorBar(route, activeTrips = []) {
     }
   }
 
+  if (ops.length > 0 && hasNtInfo && route.ntInfo.phone) {
+    const bookingGroup = document.createElement('span');
+    bookingGroup.className = 'operator-booking-group';
+
+    const bookingLabel = document.createElement('span');
+    bookingLabel.className = 'operator-bar-label';
+    bookingLabel.textContent = 'Bestil kørsel:';
+    bookingGroup.appendChild(bookingLabel);
+
+    const phoneLink = document.createElement('a');
+    phoneLink.className = 'operator-phone-link';
+    phoneLink.href = `tel:${route.ntInfo.phone.replace(/\s+/g, '')}`;
+    phoneLink.textContent = `📞 ${route.ntInfo.phone}`;
+    phoneLink.title = 'Ring og bestil kørsel med telebussen';
+    bookingGroup.appendChild(phoneLink);
+
+    content.appendChild(bookingGroup);
+  }
+
   els.modalOperatorBar.appendChild(content);
 
-  if (route.pdfUrl) {
-    const pdfLink = document.createElement('a');
-    pdfLink.className = 'operator-pdf-link';
-    pdfLink.href = route.pdfUrl;
-    pdfLink.target = '_blank';
-    pdfLink.rel = 'noopener noreferrer';
-    pdfLink.textContent = route.badge === 'Midttrafik' ? 'Midttrafik ↗' : 'NT PDF ↗';
-    pdfLink.title =
-      route.badge === 'Midttrafik' ? 'Åbn køreplaner hos Midttrafik' : 'Åbn officiel PDF-køreplan hos NT';
-    els.modalOperatorBar.appendChild(pdfLink);
+  if (route.pdfUrl || hasNtInfo || hasNtUrl) {
+    const linksWrap = document.createElement('div');
+    linksWrap.className = 'operator-bar-links';
+
+    if (hasNtUrl && !hasNtInfo) {
+      const ntLink = document.createElement('a');
+      ntLink.className = 'operator-pdf-link';
+      ntLink.href = route.ntUrl;
+      ntLink.target = '_blank';
+      ntLink.rel = 'noopener noreferrer';
+      ntLink.textContent = 'ntrejse.dk ↗';
+      ntLink.title = 'Åbn denne rute direkte på ntrejse.dk';
+      linksWrap.appendChild(ntLink);
+    }
+
+    if (route.pdfUrl) {
+      const pdfLink = document.createElement('a');
+      pdfLink.className = 'operator-pdf-link';
+      pdfLink.href = route.pdfUrl;
+      pdfLink.target = '_blank';
+      pdfLink.rel = 'noopener noreferrer';
+      pdfLink.textContent = route.badge === 'Midttrafik' ? 'Midttrafik ↗' : 'NT PDF ↗';
+      pdfLink.title =
+        route.badge === 'Midttrafik' ? 'Åbn køreplaner hos Midttrafik' : 'Åbn officiel PDF-køreplan hos NT';
+      linksWrap.appendChild(pdfLink);
+    } else if (hasNtInfo) {
+      const infoBtn = document.createElement('button');
+      infoBtn.type = 'button';
+      infoBtn.className = 'operator-pdf-link';
+      infoBtn.textContent = 'NT info & tekst ↗';
+      infoBtn.title = 'Læs fuld telebus-tekst, veje, bestillingstider og ferieplan fra NT';
+      infoBtn.addEventListener('click', () => openNtInfoModal(route));
+      linksWrap.appendChild(infoBtn);
+    }
+
+    els.modalOperatorBar.appendChild(linksWrap);
   }
 }
 
@@ -1995,8 +2283,7 @@ function renderSelectedStopSummary(dir, activeTrips, isToday, nowMins) {
 }
 
 function renderSupplementalTimetable(route, dir) {
-  els.modalOperatorBar.hidden = true;
-  els.modalOperatorBar.innerHTML = '';
+  renderOperatorBar(route, []);
   els.selectedStopBar.hidden = true;
   renderGpsStatusBar(dir);
   els.modalDateInfo.textContent = `${route.operatingDays || route.subtype || ''} · Kilde: ntrejse.dk`;
@@ -2578,13 +2865,45 @@ function bindEvents() {
   els.resetFiltersBtn.addEventListener('click', () => {
     state.searchQuery = '';
     state.activeCategory = 'all';
+    state.onlyRunning = false;
+    state.filterDate = getTodayNoon();
     state.areaFilter = { bybus: 'all', regional: 'all', lokal: 'all', xbus: 'all', natbus: 'all' };
     els.searchInput.value = '';
     els.clearSearchBtn.hidden = true;
     closeSearchSuggestions();
     els.catTabs.forEach((t) => t.classList.toggle('active', t.dataset.category === 'all'));
     renderOverview();
+    if (state.nearbyOpen) renderNearbySection();
   });
+
+  // "Kører i dag" operating-day filter button + date picker
+  if (els.onlyRunningBtn) {
+    els.onlyRunningBtn.addEventListener('click', () => {
+      state.onlyRunning = !state.onlyRunning;
+      if (!state.filterDate) state.filterDate = getTodayNoon();
+      renderOverview();
+      if (state.nearbyOpen) renderNearbySection();
+    });
+  }
+
+  if (els.runningDateInput) {
+    els.runningDateInput.addEventListener('click', () => {
+      if (typeof els.runningDateInput.showPicker === 'function') {
+        try {
+          els.runningDateInput.showPicker();
+        } catch {
+          // ignore if browser already opened native picker
+        }
+      }
+    });
+    els.runningDateInput.addEventListener('change', (e) => {
+      if (!e.target.value) return;
+      state.filterDate = parseInputDate(e.target.value);
+      state.onlyRunning = true;
+      renderOverview();
+      if (state.nearbyOpen) renderNearbySection();
+    });
+  }
 
   // GPS "Nær mig"
   els.nearMeBtn.addEventListener('click', () => {
@@ -2649,6 +2968,16 @@ function bindEvents() {
     });
   });
 
+  els.modalDateInput.addEventListener('click', () => {
+    if (typeof els.modalDateInput.showPicker === 'function') {
+      try {
+        els.modalDateInput.showPicker();
+      } catch {
+        // ignore if browser already opened native picker
+      }
+    }
+  });
+
   els.modalDateInput.addEventListener('change', (e) => {
     if (!e.target.value || !state.currentRoute) return;
     state.dayMode = 'custom';
@@ -2697,9 +3026,23 @@ function bindEvents() {
     });
   }
 
+  if (els.ntInfoCloseBtn) {
+    els.ntInfoCloseBtn.addEventListener('click', closeNtInfoModal);
+  }
+  if (els.ntInfoDoneBtn) {
+    els.ntInfoDoneBtn.addEventListener('click', closeNtInfoModal);
+  }
+  if (els.ntInfoBackdrop) {
+    els.ntInfoBackdrop.addEventListener('click', (e) => {
+      if (e.target === els.ntInfoBackdrop) closeNtInfoModal();
+    });
+  }
+
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && els.installBackdrop && !els.installBackdrop.hidden) {
+    if (e.key === 'Escape' && els.ntInfoBackdrop && !els.ntInfoBackdrop.hidden) {
+      closeNtInfoModal();
+    } else if (e.key === 'Escape' && els.installBackdrop && !els.installBackdrop.hidden) {
       closeInstallModal();
     } else if (e.key === 'Escape' && !els.modalBackdrop.hidden) {
       closeRouteModal();
@@ -2724,6 +3067,12 @@ async function init() {
     const res = await fetch('data/index.json', { cache: 'no-cache' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     state.index = await res.json();
+    state.filterDate = getTodayNoon();
+    if (els.runningDateInput) {
+      els.runningDateInput.min = toInputDate(parseYYYYMMDD(state.index.feedStart));
+      els.runningDateInput.max = toInputDate(parseYYYYMMDD(state.index.feedEnd));
+      els.runningDateInput.value = toInputDate(state.filterDate);
+    }
     buildSearchSuggestionIndex(state.index.routes);
 
     els.feedValidity.textContent = `GTFS gyldig ${formatShortDateDa(state.index.feedStart)} – ${formatShortDateDa(
