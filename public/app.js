@@ -1869,6 +1869,12 @@ async function openRouteModal(routeId, updateHash = true, options = {}) {
     }
     els.modalRouteTitle.textContent = route.summary || `Linje ${route.shortName}`;
 
+    const hasPrintablePdf = Boolean(route.pdfUrl && /\.pdf(\?|$)/i.test(route.pdfUrl));
+    els.modalPrintBtn.title = hasPrintablePdf
+      ? 'Åbn officiel NT PDF-køreplan til udskrift'
+      : 'Udskriv køreplan';
+    els.modalPrintBtn.setAttribute('aria-label', els.modalPrintBtn.title);
+
     if (route.badge) {
       els.modalSubtypeBadge.textContent = route.badge;
       els.modalSubtypeBadge.className = `sub-badge ${getTagClass(route.badge)}`;
@@ -2956,7 +2962,14 @@ function bindEvents() {
     if (state.currentRoute) toggleFavorite(state.currentRoute.id);
   });
 
-  els.modalPrintBtn.addEventListener('click', () => window.print());
+  els.modalPrintBtn.addEventListener('click', () => {
+    const pdfUrl = state.currentRoute?.pdfUrl;
+    if (pdfUrl && /\.pdf(\?|$)/i.test(pdfUrl)) {
+      window.open(pdfUrl, '_blank', 'noopener,noreferrer');
+    } else {
+      window.print();
+    }
+  });
 
   els.dayPills.forEach((pill) => {
     pill.addEventListener('click', () => {

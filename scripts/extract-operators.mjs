@@ -6,6 +6,7 @@ const MODULE_ID = 'e09fd6ca-29cd-445a-9a75-99bc52cffd1d';
 const NT_API_BASE = `https://appnt.gold.extension.gopublic.dk/api/${MODULE_ID}/koereplaner`;
 const CACHE_DIR = path.resolve('data/nt_cache');
 const PDF_DIR = path.join(CACHE_DIR, 'pdfs');
+const PDF_PARSED_CACHE_PATH = path.resolve('data/pdf-operators-cache.json');
 const OUT_DIR = path.resolve('public/data');
 const ROUTES_DIR = path.join(OUT_DIR, 'routes');
 
@@ -23,6 +24,8 @@ const FALLBACK_OPERATORS = {
   '18E': ['TID'],
   '21N': ['TID'], '22N': ['TID'], '23N': ['TID'], '24N': ['TID'],
   '25N': ['TID'], '26N': ['TID'], '27N': ['TID'],
+  // Nordjyske Jernbaner (regionaltog – fallback hvis PDF mangler i NT API)
+  '75': ['NJ'], '76': ['NJ'],
   // Øvrige fra vores-partnere hvor PDF ikke gav match
   '213': ['KEO', 'TTT'],
   '276': ['KEO', 'SOL'],
@@ -130,20 +133,39 @@ async function loadNtScheduleDetails() {
 
   console.log(`Sikrer ${pdfUrls.size} PDF-køreplaner i cache...`);
   let downloaded = 0;
+  let failed = 0;
+  let consecutiveFailures = 0;
+  let abortedDownloads = false;
   await mapLimit([...pdfUrls], 10, async (url) => {
     const outPath = urlToPdfPath(url);
     if (fs.existsSync(outPath) && fs.statSync(outPath).size > 0) return;
+    if (abortedDownloads) return;
     try {
-      const res = await fetch(url);
-      if (!res.ok) return;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; NT-Koereplaner/1.0)' },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        failed++;
+        return;
+      }
       const buf = Buffer.from(await res.arrayBuffer());
       fs.writeFileSync(outPath, buf);
       downloaded++;
+      consecutiveFailures = 0;
     } catch {
-      // ignore individual 404/transient failure
+      failed++;
+      consecutiveFailures++;
+      if (downloaded === 0 && consecutiveFailures >= 12 && !abortedDownloads) {
+        abortedDownloads = true;
+        console.warn(
+          'Advarsel: media.ntbus.dk svarer ikke (timeout/blokeret) – springer resterende PDF-downloads over og bruger data/pdf-operators-cache.json.'
+        );
+      }
     }
   });
   if (downloaded > 0) console.log(`Hentede ${downloaded} nye PDF-filer.`);
+  if (failed > 0) console.log(`Kunne ikke hente ${failed} PDF-filer (bruger cachede operatørdata hvor tilgængelig).`);
   return details;
 }
 
@@ -934,15 +956,73 @@ async function main() {
   const indexPath = path.join(OUT_DIR, 'index.json');
   const indexData = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
 
+  // Load committed pre-parsed PDF operator cache (used when media.ntbus.dk blocks cloud runners like GitHub Actions)
+  const committedPdfCache = fs.existsSync(PDF_PARSED_CACHE_PATH)
+    ? JSON.parse(fs.readFileSync(PDF_PARSED_CACHE_PATH, 'utf8'))
+    : {};
+  let committedCacheUpdated = false;
+  let usedFallbackCacheCount = 0;
+
+  function pdfCacheKey(url) {
+    try {
+      return path.basename(new URL(url).pathname).toLowerCase();
+    } catch {
+      return String(url || '').toLowerCase();
+    }
+  }
+
+  function compactParsedPdf(parsed) {
+    if (!parsed) return null;
+    if (parsed.operators.length <= 1) {
+      return {
+        operators: parsed.operators,
+        hasPerTripRow: false,
+        hasAmbiguousMultiBlock: false,
+        columns: [],
+      };
+    }
+    return {
+      operators: parsed.operators,
+      hasPerTripRow: Boolean(parsed.hasPerTripRow),
+      hasAmbiguousMultiBlock: Boolean(parsed.hasAmbiguousMultiBlock),
+      columns: parsed.columns
+        .filter((c) => c.opCode && c.times && c.times.length > 0)
+        .map((c) => ({
+          dirHint: c.dirHint || '',
+          dayType: c.dayType || 'all',
+          opCode: c.opCode,
+          firstMin: c.firstMin,
+          lastMin: c.lastMin,
+          times: c.times,
+        })),
+    };
+  }
+
   // Cache parsed PDFs by file path (in case multiple routes reference the same PDF)
   const parsedPdfCache = new Map();
   async function getParsedPdf(url) {
+    const key = pdfCacheKey(url);
+    if (parsedPdfCache.has(key)) return parsedPdfCache.get(key);
+
     const fp = urlToPdfPath(url);
-    if (!fs.existsSync(fp)) return null;
-    if (!parsedPdfCache.has(fp)) {
-      parsedPdfCache.set(fp, await parseTimetablePdf(fp));
+    if (fs.existsSync(fp) && fs.statSync(fp).size > 0) {
+      const parsed = await parseTimetablePdf(fp);
+      parsedPdfCache.set(key, parsed);
+      const compact = compactParsedPdf(parsed);
+      if (compact && compact.operators.length > 0) {
+        committedPdfCache[key] = compact;
+        committedCacheUpdated = true;
+      }
+      return parsed;
     }
-    return parsedPdfCache.get(fp);
+
+    if (committedPdfCache[key]) {
+      usedFallbackCacheCount++;
+      parsedPdfCache.set(key, committedPdfCache[key]);
+      return committedPdfCache[key];
+    }
+
+    return null;
   }
 
   const report = {
@@ -1191,6 +1271,15 @@ async function main() {
   if (!DRY_RUN) {
     indexData.generatedAt = new Date().toISOString();
     fs.writeFileSync(indexPath, JSON.stringify(indexData), 'utf8');
+
+    if (committedCacheUpdated) {
+      const sortedCache = {};
+      for (const k of Object.keys(committedPdfCache).sort()) {
+        sortedCache[k] = committedPdfCache[k];
+      }
+      fs.writeFileSync(PDF_PARSED_CACHE_PATH, JSON.stringify(sortedCache), 'utf8');
+      console.log(`Opdaterede ${PDF_PARSED_CACHE_PATH} med ${Object.keys(sortedCache).length} PDF-poster.`);
+    }
   }
   fs.writeFileSync(path.join(CACHE_DIR, 'operator-report.json'), JSON.stringify(report, null, 2), 'utf8');
 
@@ -1199,6 +1288,9 @@ async function main() {
   console.log(`Ruter i alt:        ${report.totalRoutes}`);
   console.log(`Med vognmand:       ${report.withOperators} (enkelt: ${report.singleOperator}, pr. tur: ${report.perTripOperator}, flere uden turkode: ${report.multiUnassigned})`);
   console.log(`Uden vognmand:      ${report.withoutOperators}`);
+  if (usedFallbackCacheCount > 0) {
+    console.log(`Cache-fallback brugt på ${usedFallbackCacheCount} PDF'er fra data/pdf-operators-cache.json.`);
+  }
   if (report.perTripStats.totalTrips > 0) {
     const pct = ((report.perTripStats.matchedTrips / report.perTripStats.totalTrips) * 100).toFixed(1);
     console.log(
@@ -1215,6 +1307,12 @@ async function main() {
         `  ${r.shortName.padEnd(6)} (${r.area.padEnd(15)}) ${r.routeMatchedTrips}/${r.routeTotalTrips}  ops=${r.operators.map((o) => o.code).join(',')}`
       );
     }
+  }
+
+  if (report.withOperators < 150) {
+    throw new Error(
+      `Sikkerhedsstop: Kun ${report.withOperators} ud af ${report.totalRoutes} ruter fik vognmand! Afbryder for at undgå deploy med manglende busselskaber.`
+    );
   }
 }
 
