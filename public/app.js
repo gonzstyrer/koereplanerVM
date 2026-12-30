@@ -2668,13 +2668,18 @@ function renderTimetable() {
   els.modalBody.innerHTML = '';
   els.modalBody.appendChild(table);
 
-  // Smoothly align "Næste" column flush right next to sticky Stoppested column (no half-clipped column!)
+  // Smoothly align the trip immediately before "Næste" flush right next to sticky Stoppested column,
+  // so both the previous trip and "Næste" are cleanly visible without clipping
   if (nextTripIdx > 0) {
     const scrollToNext = () => {
       const nextTh = table.querySelector('th[data-next-col="true"]');
-      if (nextTh) {
+      const anchorTh =
+        nextTh && nextTh.previousElementSibling && nextTh.previousElementSibling !== stopHead
+          ? nextTh.previousElementSibling
+          : nextTh;
+      if (anchorTh) {
         const stopColWidth = stopHead.offsetWidth || stopHead.getBoundingClientRect().width;
-        const targetScroll = Math.max(0, nextTh.offsetLeft - stopColWidth);
+        const targetScroll = Math.max(0, anchorTh.offsetLeft - stopColWidth);
         els.modalBody.scrollLeft = targetScroll;
       }
     };
@@ -2682,6 +2687,8 @@ function renderTimetable() {
       scrollToNext();
       requestAnimationFrame(scrollToNext);
     });
+  } else {
+    els.modalBody.scrollLeft = 0;
   }
 }
 
