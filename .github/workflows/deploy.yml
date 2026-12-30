@@ -4,7 +4,7 @@ on:
   push:
     branches: ['main']
   schedule:
-    # Opdaterer automatisk køreplaner fra Rejseplanen Labs hver mandag kl. 04:00 UTC
+    # Opdaterer automatisk køreplaner fra Ruteplan Labs hver mandag kl. 04:00 UTC
     - cron: '0 4 * * 1'
   workflow_dispatch:
 

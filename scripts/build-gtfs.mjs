@@ -11,7 +11,7 @@ const MIDTTRAFIK_AGENCY_ID = '281';
 // De 6 Midttrafik-grænseruter som NT selv har køreplan-opslag for på ntrejse.dk (MT0040, MT0061, MT0064, MT0230, MT0235, MT0237)
 const MIDTTRAFIK_BORDER_LINES = new Set(['40', '61', '64', '230', '235', '237']);
 
-// Supplerende NT-ruter fra ntrejse.dk, der ikke indgår i Rejseplanens åbne GTFS-feed:
+// Supplerende NT-ruter fra ntrejse.dk, der ikke indgår i Ruteplans åbne GTFS-feed:
 // - T1–T4: Bestillings-teletaxi i Aalborg
 // - 470: Trekantsruten (sommersæson juni–august: bus Hobro–Handest, veterantog Handest–Mariager, Svanen Mariager–Hobro)
 // - SvømV: Skolesvømmekørsel i Vesthimmerlands Kommune (ikke offentlig kørsel)

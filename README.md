@@ -1,6 +1,6 @@
 # NT Køreplaner
 
-Hurtig og overskuelig knap-oversigt over alle busser, regionaltog og telebusser i **Nordjyllands Trafikselskab (NT)** – baseret på åbne GTFS-data fra Rejseplanen Labs.
+Hurtig og overskuelig knap-oversigt over alle busser, regionaltog og telebusser i **Nordjyllands Trafikselskab (NT)** – baseret på åbne GTFS-data fra Ruteplan Labs.
 
 **Live side:** https://gonzstyrer.github.io/koereplaner/
 
@@ -12,6 +12,6 @@ Hurtig og overskuelig knap-oversigt over alle busser, regionaltog og telebusser 
 
 ## Lokal brug
 ```bash
-npm run update:gtfs   # Henter nyeste GTFS.zip fra Rejseplanen Labs og bygger public/data/
+npm run update:gtfs   # Henter nyeste GTFS.zip fra Ruteplan Labs og bygger public/data/
 npm run serve         # Starter lokal server på http://localhost:4173
 ```
