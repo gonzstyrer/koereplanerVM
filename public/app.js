@@ -158,6 +158,8 @@ const els = {
   modalNotice: document.getElementById('modalNotice'),
   gpsStatusBar: document.getElementById('gpsStatusBar'),
   selectedStopBar: document.getElementById('selectedStopBar'),
+  modalTopScrollbar: document.getElementById('modalTopScrollbar'),
+  modalTopScrollbarInner: document.getElementById('modalTopScrollbarInner'),
   modalBody: document.getElementById('modalBody'),
   modalDateInfo: document.getElementById('modalDateInfo'),
 };
@@ -2430,6 +2432,20 @@ function renderSupplementalTimetable(route, dir) {
   els.modalBody.appendChild(panel);
 }
 
+function syncTopScrollbar() {
+  if (!els.modalTopScrollbar || !els.modalTopScrollbarInner || !els.modalBody) return;
+  const scrollW = els.modalBody.scrollWidth;
+  const clientW = els.modalBody.clientWidth;
+  const needsScroll = scrollW > clientW + 1;
+  els.modalTopScrollbar.hidden = !needsScroll;
+  if (needsScroll) {
+    els.modalTopScrollbarInner.style.width = `${scrollW}px`;
+    if (els.modalTopScrollbar.scrollLeft !== els.modalBody.scrollLeft) {
+      els.modalTopScrollbar.scrollLeft = els.modalBody.scrollLeft;
+    }
+  }
+}
+
 function renderTimetable() {
   const route = state.currentRoute;
   if (!route) return;
@@ -2437,6 +2453,7 @@ function renderTimetable() {
   const dir = route.directions[state.currentDirIdx];
   if (route.isSupplemental) {
     renderSupplementalTimetable(route, dir);
+    syncTopScrollbar();
     return;
   }
   const date = state.selectedDate;
@@ -2468,6 +2485,7 @@ function renderTimetable() {
   renderSelectedStopSummary(dir, activeTrips, isToday, nowMins);
 
   if (activeTrips.length === 0) {
+    if (els.modalTopScrollbar) els.modalTopScrollbar.hidden = true;
     const preferSaturday = state.onlyNight || route.category === 'natbus';
     const jumpTarget = preferSaturday ? 'saturday' : 'weekday';
     const jumpLabel = preferSaturday ? 'Vis fre/lør nat (lørdag)' : 'Vis køreplan for hverdag';
@@ -2512,6 +2530,7 @@ function renderTimetable() {
   }
 
   if (visibleStopIndices.length === 0) {
+    if (els.modalTopScrollbar) els.modalTopScrollbar.hidden = true;
     els.modalBody.innerHTML = `
       <div class="no-trips-box">
         <h3>Ingen stoppesteder matchede "${escapeHtml(state.stopFilter)}"</h3>
@@ -2682,6 +2701,7 @@ function renderTimetable() {
         const targetScroll = Math.max(0, anchorTh.offsetLeft - stopColWidth);
         els.modalBody.scrollLeft = targetScroll;
       }
+      syncTopScrollbar();
     };
     requestAnimationFrame(() => {
       scrollToNext();
@@ -2689,6 +2709,7 @@ function renderTimetable() {
     });
   } else {
     els.modalBody.scrollLeft = 0;
+    requestAnimationFrame(syncTopScrollbar);
   }
 }
 
@@ -3020,6 +3041,25 @@ function bindEvents() {
     state.stopFilter = e.target.value;
     renderTimetable();
   });
+
+  // Two-way sync between top horizontal scrollbar and timetable body
+  if (els.modalTopScrollbar && els.modalBody) {
+    els.modalTopScrollbar.addEventListener('scroll', () => {
+      if (els.modalBody.scrollLeft !== els.modalTopScrollbar.scrollLeft) {
+        els.modalBody.scrollLeft = els.modalTopScrollbar.scrollLeft;
+      }
+    }, { passive: true });
+    els.modalBody.addEventListener('scroll', () => {
+      if (!els.modalTopScrollbar.hidden && els.modalTopScrollbar.scrollLeft !== els.modalBody.scrollLeft) {
+        els.modalTopScrollbar.scrollLeft = els.modalBody.scrollLeft;
+      }
+    }, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => syncTopScrollbar()).observe(els.modalBody);
+    } else {
+      window.addEventListener('resize', syncTopScrollbar);
+    }
+  }
 
   // PWA "Føj til hjemmeskærm"
   window.addEventListener('beforeinstallprompt', (e) => {

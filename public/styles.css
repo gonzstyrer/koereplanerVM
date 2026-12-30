@@ -1761,12 +1761,61 @@ body.modal-open {
 }
 
 /* Modal Body & Timetable Table */
+.modal-top-scrollbar {
+  --scrollbar-thumb: #64748b;
+  --scrollbar-track: #f1f5f9;
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: auto;
+}
+
+.modal-top-scrollbar[hidden] {
+  display: none;
+}
+
+.modal-top-scrollbar-inner {
+  height: 1px;
+}
+
+@supports not (scrollbar-color: auto) {
+  .modal-top-scrollbar::-webkit-scrollbar {
+    height: 12px;
+  }
+
+  .modal-top-scrollbar::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 6px;
+  }
+
+  .modal-top-scrollbar::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
 .modal-body {
   flex: 1 0 auto;
   overflow-x: auto;
   overflow-y: hidden;
   position: relative;
   background: var(--surface);
+  scrollbar-width: none;
+}
+
+.modal-body::-webkit-scrollbar {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .modal-top-scrollbar {
+    border-bottom: none;
+  }
 }
 
 .timetable-table {
@@ -2603,6 +2652,7 @@ body.modal-open {
   }
   .modal-header-actions,
   .modal-controls,
+  .modal-top-scrollbar,
   .modal-footer {
     display: none !important;
   }
